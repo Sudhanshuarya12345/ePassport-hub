@@ -1,0 +1,142 @@
+/* ── PassFlow Design System — Clean Professional Theme ──────────────────── */
+/* Inter is loaded in index.html via Google Fonts preconnect */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── CSS Custom Properties ──────────────────────────────────────────────── */
+:root {
+  --color-bg: #F8FAFC;
+  --color-surface: #FFFFFF;
+  --color-primary: #2563EB;
+  --color-primary-light: #3B82F6;
+  --color-text-primary: #0F172A;
+  --color-text-secondary: #475569;
+  --color-border: #E2E8F0;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+}
+
+/* ── Base Styles ────────────────────────────────────────────────────────── */
+body {
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+  @apply min-h-screen bg-surface-muted text-text-primary antialiased;
+  background-image:
+    radial-gradient(ellipse at 20% 0%, rgba(59, 130, 246, 0.05), transparent 50%),
+    radial-gradient(ellipse at 80% 100%, rgba(99, 102, 241, 0.04), transparent 50%);
+  background-attachment: fixed;
+}
+
+@layer components {
+  /* ── Card Panel ─────────────────────────────────────────────────────────── */
+  .glass-panel {
+    @apply rounded-2xl border border-border bg-surface shadow-card;
+    transition: box-shadow 0.3s ease, border-color 0.3s ease, transform 0.3s ease;
+  }
+
+  .glass-panel:hover {
+    @apply shadow-card-hover;
+  }
+
+  /* ── Input System ───────────────────────────────────────────────────────── */
+  .input {
+    @apply w-full rounded-xl border border-border bg-white px-4 py-3 text-sm text-text-primary placeholder-text-muted outline-none transition-all duration-200;
+  }
+
+  .input:focus {
+    @apply border-primary-400 bg-white;
+    box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  }
+
+  .label {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wider text-text-secondary;
+  }
+}
+
+/* ── Fix browser autofill blue background ───────────────────────────────── */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 30px white inset !important;
+  box-shadow: 0 0 0 30px white inset !important;
+  -webkit-text-fill-color: #0F172A !important;
+  caret-color: #0F172A;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+/* When autofilled input is also focused, show the blue border */
+input:-webkit-autofill:focus {
+  border-color: #60A5FA !important;
+  -webkit-box-shadow: 0 0 0 30px white inset, 0 0 0 3px rgba(59, 130, 246, 0.1) !important;
+  box-shadow: 0 0 0 30px white inset, 0 0 0 3px rgba(59, 130, 246, 0.1) !important;
+}
+
+@layer utilities {
+  /* ── Gradient Text Utility ──────────────────────────────────────────────── */
+  .text-gradient {
+    @apply bg-clip-text text-transparent;
+    background-image: linear-gradient(135deg, #2563EB, #4F46E5);
+  }
+
+  /* ── Animated Underline Links ───────────────────────────────────────────── */
+  .link-hover {
+    @apply relative;
+  }
+  .link-hover::after {
+    content: "";
+    @apply absolute bottom-0 left-0 h-[2px] w-0 bg-primary-600 transition-all duration-300;
+  }
+  .link-hover:hover::after {
+    @apply w-full;
+  }
+}
+
+/* ── Scrollbar ──────────────────────────────────────────────────────────── */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.12);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+/* ── Selection ──────────────────────────────────────────────────────────── */
+::selection {
+  background: rgba(59, 130, 246, 0.15);
+  color: #0F172A;
+}
+
+/* ── Focus Visible (Accessibility) ──────────────────────────────────────── */
+*:focus-visible {
+  @apply outline-2 outline-offset-2 outline-primary-500/60;
+}
+
+/* Fix: inputs should use box-shadow focus instead of outline */
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none !important;
+}
+
+/* ── Smooth Page Transitions ────────────────────────────────────────────── */
+html {
+  scroll-behavior: smooth;
+}
+
+/* ── Reduced Motion ─────────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
