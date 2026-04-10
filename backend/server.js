@@ -64,9 +64,8 @@ app.use(express.urlencoded({ extended: true }));
 // Logging — only in development
 if (process.env.NODE_ENV !== "production") {
   app.use(morgan("dev"));
+  app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 }
-
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 /* ── Rate Limiters ───────────────────────────────────────────────────────── */
 const authLimiter = rateLimit({
