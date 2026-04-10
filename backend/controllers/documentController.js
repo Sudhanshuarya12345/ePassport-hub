@@ -1,6 +1,7 @@
 import Document from "../models/Document.js";
 import Application from "../models/Application.js";
 import ApiError from "../utils/apiError.js";
+import { isCloudinaryConfigured, storeUploadedFile } from "../utils/uploadStorage.js";
 
 export const uploadDocument = async (req, res, next) => {
   try {
@@ -20,7 +21,11 @@ export const uploadDocument = async (req, res, next) => {
       throw new ApiError("A document of this type has already been uploaded for this application and cannot be replaced.", 403);
     }
 
-    const fileUrl = `/uploads/${req.file.filename}`;
+    if (process.env.NODE_ENV === "production" && !isCloudinaryConfigured()) {
+      throw new ApiError("File storage is not configured on the server. Please contact support.", 500);
+    }
+
+    const fileUrl = await storeUploadedFile(req.file);
     
     // Immutable creation
     const doc = await Document.create({

@@ -32,7 +32,10 @@ function DocumentsPage() {
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef(null);
 
-  const uploadsBaseUrl = import.meta.env.VITE_UPLOADS_URL || "http://localhost:5000";
+  const apiBaseUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+  const uploadsBaseUrl = apiBaseUrl.replace(/\/api\/?$/, "");
+  const resolveDocumentUrl = (fileUrl) => (/^https?:\/\//i.test(fileUrl) ? fileUrl : `${uploadsBaseUrl}${fileUrl}`);
+  const isPdfFile = (fileUrl) => /\.pdf($|[?#])/i.test(fileUrl);
 
   const loadDocs = async () => {
     try {
@@ -229,7 +232,7 @@ function DocumentsPage() {
                     <div key={doc._id} className="flex items-center justify-between py-3 first:pt-0 last:pb-0">
                       <div className="flex items-center gap-3">
                         <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-subtle">
-                          {doc.fileUrl.endsWith(".pdf") ? (
+                          {isPdfFile(doc.fileUrl) ? (
                             <FileText size={16} className="text-primary-600" />
                           ) : (
                             <ImageIcon size={16} className="text-primary-600" />
@@ -245,7 +248,7 @@ function DocumentsPage() {
                         </div>
                       </div>
                       <a
-                        href={`${uploadsBaseUrl}${doc.fileUrl}`}
+                        href={resolveDocumentUrl(doc.fileUrl)}
                         target="_blank"
                         rel="noreferrer"
                         className="text-xs font-medium text-primary-600 hover:underline"
