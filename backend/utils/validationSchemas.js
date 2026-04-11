@@ -24,7 +24,7 @@ const registerBaseSchema = {
 
 export const registerUserSchema = Joi.object({
   ...registerBaseSchema,
-  role: Joi.string().valid('user', 'officer').default('user'),
+  role: Joi.string().valid('user').default('user'),
   officerId: Joi.forbidden(),
 });
 
@@ -42,6 +42,20 @@ export const loginSchema = Joi.object({
   password: Joi.string().required(),
   asRole: Joi.string().valid('user', 'officer').default('user'),
   officerId: Joi.string().when('asRole', { is: 'officer', then: Joi.required(), otherwise: Joi.optional() }),
+});
+
+export const loginUserSchema = Joi.object({
+  email: Joi.string().email().required(),
+  password: Joi.string().required(),
+  asRole: Joi.string().valid('user').default('user'),
+  officerId: Joi.forbidden(),
+});
+
+export const loginOfficerSchema = Joi.object({
+  email: Joi.string().email().required(),
+  password: Joi.string().required(),
+  asRole: Joi.string().valid('officer').default('officer'),
+  officerId: Joi.string().required(),
 });
 
 export const sendOtpSchema = Joi.object({
