@@ -1,6 +1,6 @@
 import Joi from "joi";
 
-export const registerSchema = Joi.object({
+const registerBaseSchema = {
   name: Joi.string().min(2).max(100).required(),
   email: Joi.string().email().required(),
   phone: Joi.string().regex(/^\+?[1-9]\d{9,14}$/).required(),
@@ -20,9 +20,22 @@ export const registerSchema = Joi.object({
     }),
   confirmPassword: Joi.any().valid(Joi.ref('password')).required().messages({"any.only": "Passwords do not match"}),
   otp: Joi.string().length(6).required(),
+};
+
+export const registerUserSchema = Joi.object({
+  ...registerBaseSchema,
   role: Joi.string().valid('user', 'officer').default('user'),
-  officerId: Joi.string().when('role', { is: 'officer', then: Joi.required(), otherwise: Joi.optional() }),
+  officerId: Joi.forbidden(),
 });
+
+export const registerOfficerSchema = Joi.object({
+  ...registerBaseSchema,
+  role: Joi.string().valid('officer').default('officer'),
+  officerId: Joi.string().required(),
+});
+
+// Backward-compatible alias for older imports.
+export const registerSchema = registerUserSchema;
 
 export const loginSchema = Joi.object({
   email: Joi.string().email().required(),

@@ -4,38 +4,177 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
+const env = (key, fallback = "") => {
+  const value = process.env[key];
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+
+  const normalized = String(value).trim();
+  return normalized === "" ? fallback : normalized;
+};
+
+const parseBoolean = (value, defaultValue = false) => {
+  if (value === undefined || value === null || value === "") {
+    return defaultValue;
+  }
+
+  const normalized = String(value).trim().toLowerCase();
+  return ["1", "true", "yes", "on"].includes(normalized);
+};
+
+const parseNumber = (value, fallback) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
 // Setup Email Queue using Bull (Redis dependency simulated or connected)
 // In production, configure redis connection details via process.env.REDIS_URL
-const redisUrl = process.env.REDIS_URL || "redis://127.0.0.1:6379";
+const redisUrl = env("REDIS_URL", "redis://127.0.0.1:6379");
 const emailQueue = new Queue("email-notifications", redisUrl);
-const smtpHost = process.env.SMTP_HOST;
-const smtpPort = Number(process.env.SMTP_PORT || 587);
-const smtpUser = process.env.SMTP_USER;
-const smtpPass = process.env.SMTP_PASS;
-const smtpFrom = process.env.SMTP_FROM;
+const smtpPort = parseNumber(env("SMTP_PORT", "587"), 587);
+const smtpSecureEnv = process.env.SMTP_SECURE;
+let smtpSecure = smtpSecureEnv === undefined || smtpSecureEnv === null || String(smtpSecureEnv).trim() === ""
+  ? smtpPort === 465
+  : parseBoolean(smtpSecureEnv, smtpPort === 465);
+
+if (smtpPort === 465 && smtpSecure === false) {
+  // Port 465 requires TLS; override risky misconfiguration.
+  smtpSecure = true;
+}
+
+const smtpConfig = {
+  host: env("SMTP_HOST"),
+  port: smtpPort,
+  secure: smtpSecure,
+  user: env("SMTP_USER"),
+  pass: env("SMTP_PASS"),
+  from: env("SMTP_FROM") || env("SMTP_USER"),
+  service: env("SMTP_SERVICE"),
+  connectionTimeout: parseNumber(env("SMTP_CONNECTION_TIMEOUT_MS", "15000"), 15000),
+  greetingTimeout: parseNumber(env("SMTP_GREETING_TIMEOUT_MS", "15000"), 15000),
+  socketTimeout: parseNumber(env("SMTP_SOCKET_TIMEOUT_MS", "25000"), 25000),
+};
+
+const isSmtpConfigured = () => {
+  return Boolean(
+    smtpConfig.host &&
+      smtpConfig.port &&
+      smtpConfig.user &&
+      smtpConfig.pass &&
+      smtpConfig.from
+  );
+};
+
+let smtpTransporter;
+
+const buildTransportOptions = (config) => {
+  const options = {
+    port: config.port,
+    secure: config.secure,
+    auth: {
+      user: config.user,
+      pass: config.pass,
+    },
+    connectionTimeout: config.connectionTimeout,
+    greetingTimeout: config.greetingTimeout,
+    socketTimeout: config.socketTimeout,
+  };
+
+  if (config.service) {
+    options.service = config.service;
+  } else {
+    options.host = config.host;
+  }
+
+  return options;
+};
+
+const getFallbackConfigs = () => {
+  const fallbacks = [];
+  const host = (smtpConfig.host || "").toLowerCase();
+  const isGmail = smtpConfig.service.toLowerCase() === "gmail" || host.includes("gmail.com");
+
+  if (isGmail) {
+    const variants = [
+      { port: 587, secure: false },
+      { port: 465, secure: true },
+    ];
+
+    for (const variant of variants) {
+      if (variant.port === smtpConfig.port && variant.secure === smtpConfig.secure) {
+        continue;
+      }
+
+      fallbacks.push({
+        ...smtpConfig,
+        ...variant,
+      });
+    }
+  }
+
+  return fallbacks;
+};
+
+const getSmtpTransporter = () => {
+  if (!smtpTransporter) {
+    smtpTransporter = nodemailer.createTransport(buildTransportOptions(smtpConfig));
+  }
+
+  return smtpTransporter;
+};
+
+const isTimeoutError = (error) => {
+  const message = (error?.message || "").toLowerCase();
+  return (
+    message.includes("timeout") ||
+    error?.code === "ETIMEDOUT" ||
+    error?.code === "ESOCKET"
+  );
+};
 
 const sendEmailWithSmtp = async ({ to, subject, body }) => {
-  if (!smtpHost || !smtpPort || !smtpUser || !smtpPass || !smtpFrom) {
+  if (!isSmtpConfigured()) {
     throw new Error("SMTP settings are not fully configured.");
   }
 
-  const transporter = nodemailer.createTransport({
-    host: smtpHost,
-    port: smtpPort,
-    secure: smtpPort === 465,
-    auth: {
-      user: smtpUser,
-      pass: smtpPass,
-    },
-  });
-
-  await transporter.sendMail({
-    from: smtpFrom,
+  const sendPayload = {
+    from: smtpConfig.from,
     to,
     subject,
     text: body,
-  });
+  };
+
+  const transporter = getSmtpTransporter();
+
+  try {
+    await transporter.sendMail(sendPayload);
+  } catch (primaryError) {
+    if (!isTimeoutError(primaryError)) {
+      throw primaryError;
+    }
+
+    const fallbacks = getFallbackConfigs();
+    for (const fallbackConfig of fallbacks) {
+      try {
+        const fallbackTransporter = nodemailer.createTransport(buildTransportOptions(fallbackConfig));
+        await fallbackTransporter.sendMail(sendPayload);
+        smtpTransporter = fallbackTransporter;
+        return;
+      } catch (fallbackError) {
+        if (!isTimeoutError(fallbackError)) {
+          throw fallbackError;
+        }
+      }
+    }
+
+    throw primaryError;
+  }
 };
+
+emailQueue.on("error", (error) => {
+  console.error("Email queue Redis connection error:", error.message);
+});
 
 // Process Queue
 emailQueue.process(async (job, done) => {
@@ -55,19 +194,22 @@ emailQueue.process(async (job, done) => {
  */
 export const queueEmail = async (to, subject, body) => {
   // If Redis queue is unavailable, fallback to direct SMTP call.
-  try {
-     const isReady = emailQueue.client.status === 'ready';
-     if (isReady) {
-        await emailQueue.add(
+  const isReady = emailQueue.client.status === "ready";
+
+  if (isReady) {
+    try {
+        const job = await emailQueue.add(
           { to, subject, body },
           { attempts: 3, backoff: 5000, removeOnComplete: true }
         );
-     } else {
-      await sendEmailWithSmtp({ to, subject, body });
-     }
-  } catch (err) {
-    throw err;
+        await job.finished();
+        return;
+    } catch (error) {
+      console.error("Failed to enqueue email job, falling back to direct SMTP send:", error.message);
+    }
   }
+
+  await sendEmailWithSmtp({ to, subject, body });
 };
 
 export default emailQueue;
