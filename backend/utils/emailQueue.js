@@ -29,9 +29,9 @@ const parseNumber = (value, fallback) => {
 };
 
 // Setup Email Queue using Bull (Redis dependency simulated or connected)
-// In production, configure redis connection details via process.env.REDIS_URL
-const redisUrl = env("REDIS_URL", "redis://127.0.0.1:6379");
-const emailQueue = new Queue("email-notifications", redisUrl);
+// REDIS_URL is optional. If absent, emails are sent directly via SMTP.
+const redisUrl = env("REDIS_URL");
+const emailQueue = redisUrl ? new Queue("email-notifications", redisUrl) : null;
 const smtpPort = parseNumber(env("SMTP_PORT", "587"), 587);
 const smtpSecureEnv = process.env.SMTP_SECURE;
 let smtpSecure = smtpSecureEnv === undefined || smtpSecureEnv === null || String(smtpSecureEnv).trim() === ""
@@ -57,8 +57,10 @@ const smtpConfig = {
 };
 
 const isSmtpConfigured = () => {
+  const hasTransportTarget = Boolean(smtpConfig.service || smtpConfig.host);
+
   return Boolean(
-    smtpConfig.host &&
+    hasTransportTarget &&
       smtpConfig.port &&
       smtpConfig.user &&
       smtpConfig.pass &&
@@ -172,29 +174,48 @@ const sendEmailWithSmtp = async ({ to, subject, body }) => {
   }
 };
 
-emailQueue.on("error", (error) => {
-  console.error("Email queue Redis connection error:", error.message);
-});
+if (emailQueue) {
+  let hasLoggedRedisConnectionError = false;
 
-// Process Queue
-emailQueue.process(async (job, done) => {
-  try {
-    const { to, subject, body } = job.data;
-    await sendEmailWithSmtp({ to, subject, body });
+  emailQueue.on("error", (error) => {
+    if (hasLoggedRedisConnectionError) {
+      return;
+    }
 
-    done();
-  } catch (error) {
-    console.error(`Email sending failed for job ${job.id}:`, error);
-    done(error);
-  }
-});
+    hasLoggedRedisConnectionError = true;
+    console.error("Email queue Redis connection error:", error.message);
+    console.error("Falling back to direct SMTP delivery while Redis is unavailable.");
+  });
+
+  emailQueue.on("ready", () => {
+    if (hasLoggedRedisConnectionError) {
+      console.log("Email queue Redis connection restored.");
+      hasLoggedRedisConnectionError = false;
+    }
+  });
+
+  // Process Queue
+  emailQueue.process(async (job, done) => {
+    try {
+      const { to, subject, body } = job.data;
+      await sendEmailWithSmtp({ to, subject, body });
+
+      done();
+    } catch (error) {
+      console.error(`Email sending failed for job ${job.id}:`, error);
+      done(error);
+    }
+  });
+} else if (process.env.NODE_ENV !== "test") {
+  console.log("REDIS_URL not configured. OTP emails will be sent directly via SMTP.");
+}
 
 /**
  * Pushes an email to the queue for background processing.
  */
 export const queueEmail = async (to, subject, body) => {
   // If Redis queue is unavailable, fallback to direct SMTP call.
-  const isReady = emailQueue.client.status === "ready";
+  const isReady = emailQueue && emailQueue.client && emailQueue.client.status === "ready";
 
   if (isReady) {
     try {

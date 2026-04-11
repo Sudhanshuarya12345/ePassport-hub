@@ -3,7 +3,8 @@ import { login, register, sendOtp, getMe } from "../controllers/authController.j
 import validateRequest from "../middleware/validateRequest.js";
 import { protect } from "../middleware/authMiddleware.js";
 import {
-	loginSchema,
+	loginOfficerSchema,
+	loginUserSchema,
 	registerOfficerSchema,
 	registerUserSchema,
 	sendOtpSchema,
@@ -14,8 +15,8 @@ const router = express.Router();
 router.post("/send-otp", validateRequest(sendOtpSchema), sendOtp);
 router.post("/register/user", validateRequest(registerUserSchema), register);
 router.post("/register/officer", validateRequest(registerOfficerSchema), register);
-router.post("/login/user", validateRequest(loginSchema), login);
-router.post("/login/officer", validateRequest(loginSchema), login);
+router.post("/login/user", validateRequest(loginUserSchema), login);
+router.post("/login/officer", validateRequest(loginOfficerSchema), login);
 router.post("/logout", (req, res) => res.status(200).json({ success: true })); // mocked
 router.get("/me", protect, getMe);
 
