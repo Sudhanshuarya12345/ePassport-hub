@@ -2,7 +2,6 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import User from "../models/User.js";
 import OtpRecord from "../models/OtpRecord.js";
-import RegistrationAttempt from "../models/RegistrationAttempt.js";
 import RegistrationBlock from "../models/RegistrationBlock.js";
 import OfficerToken from "../models/OfficerToken.js";
 import AuditLog from "../models/AuditLog.js";
@@ -73,7 +72,9 @@ export const sendOtp = async (req, res, next) => {
     
     // Dispatch to Bull queue
     await queueEmail(normalizedEmail, "PassFlow Registration OTP", `Your PassFlow OTP is: ${otp}. This code expires in 10 minutes.`);
-    console.log(`[DEV ONLY] OTP for ${normalizedEmail}: ${otp}`);
+    if (process.env.NODE_ENV !== "production") {
+      console.log(`[DEV ONLY] OTP for ${normalizedEmail}: ${otp}`);
+    }
 
     const otpHash = await bcrypt.hash(otp, 12);
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
@@ -114,16 +115,16 @@ export const register = async (req, res, next) => {
 
     const isOtpValid = await bcrypt.compare(otp, otpRecord.otpHash);
     if (!isOtpValid) throw new ApiError("Invalid OTP.", 400);
-    
-    // Mark OTP used
-    otpRecord.isUsed = true;
-    await otpRecord.save();
 
-    // Verify User uniqueness
+    // Verify User uniqueness before consuming OTP.
     const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
       throw new ApiError("An account with this email already exists.", 409);
     }
+    
+    // Mark OTP used
+    otpRecord.isUsed = true;
+    await otpRecord.save();
 
     // Officer ID mapping
     let matchedOfficerToken = null;
