@@ -76,12 +76,39 @@ export const changeRole = async (req, res, next) => {
   try {
     const { id } = req.params;
     const { newRole } = req.body;
+    const normalizedRole = String(newRole || "").toLowerCase();
 
     const user = await User.findById(id);
     if (!user) throw new ApiError("User not found.", 404);
 
+    if (!["user", "officer", "superadmin"].includes(normalizedRole)) {
+      throw new ApiError("Invalid role selected.", 400);
+    }
 
-    if (newRole === "superadmin" && user.role !== "superadmin") {
+    if (user.role === normalizedRole) {
+      return res.status(200).json({ success: true, previousRole: user.role, newRole: user.role, message: "Role is unchanged." });
+    }
+
+    // Business rule: users cannot be promoted and role cannot be changed to normal user.
+    if (user.role === "user") {
+      throw new ApiError("A normal User cannot be promoted. Only an Officer can be promoted to Super Admin.", 400);
+    }
+
+    if (normalizedRole === "user") {
+      throw new ApiError("Cannot change role to normal User. Remove from company instead.", 400);
+    }
+
+    // Only Officer -> Super Admin and Super Admin -> Officer are valid transitions.
+    if (user.role === "officer" && normalizedRole !== "superadmin") {
+      throw new ApiError("Officer can only be promoted to Super Admin.", 400);
+    }
+
+    if (user.role === "superadmin" && normalizedRole !== "officer") {
+      throw new ApiError("Super Admin can only be changed to Officer.", 400);
+    }
+
+
+    if (normalizedRole === "superadmin" && user.role !== "superadmin") {
       if (user.role !== "officer") {
          throw new ApiError("Can only promote an Officer to Super Admin.", 400);
       }
@@ -91,13 +118,13 @@ export const changeRole = async (req, res, next) => {
       }
     }
     
-    if (newRole === "officer" && user.role === "superadmin") {
+    if (normalizedRole === "officer" && user.role === "superadmin") {
       if (user._id.toString() === req.user._id.toString()) {
          throw new ApiError("Cannot demote self.", 400);
       }
     }
     
-    if (newRole === "officer" && user.role !== "officer") {
+    if (normalizedRole === "officer" && user.role !== "officer") {
       const officerCount = await User.countDocuments({ role: "officer" });
       if (officerCount >= 10000) {
         throw new ApiError("System capacity for Officers (10000) has been reached.", 403);
@@ -105,12 +132,12 @@ export const changeRole = async (req, res, next) => {
     }
 
     const previousRole = user.role;
-    user.role = newRole;
+    user.role = normalizedRole;
     
-    if (newRole === "superadmin") {
+    if (normalizedRole === "superadmin") {
       user.promotedAt = new Date();
       user.promotedBy = req.user._id;
-    } else if (newRole === "officer" && previousRole === "superadmin") {
+    } else if (normalizedRole === "officer" && previousRole === "superadmin") {
       user.demotedAt = new Date();
       user.demotedBy = req.user._id;
     }
@@ -118,14 +145,14 @@ export const changeRole = async (req, res, next) => {
     await user.save();
 
     await AuditLog.create({
-      action: newRole === "superadmin" ? "rolepromoted" : "roledemoted",
+      action: normalizedRole === "superadmin" ? "rolepromoted" : "roledemoted",
       targetUser: user._id,
       performedBy: req.user._id,
-      metadata: { previousRole, newRole },
+      metadata: { previousRole, newRole: normalizedRole },
       ipAddress: req.ip
     });
 
-    res.status(200).json({ success: true, previousRole, newRole });
+    res.status(200).json({ success: true, previousRole, newRole: normalizedRole });
   } catch (error) {
     next(error);
   }

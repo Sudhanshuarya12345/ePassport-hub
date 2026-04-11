@@ -12,6 +12,12 @@ function AdminDashboard() {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
 
+   const getRoleOptions = (currentRole) => {
+      if (currentRole === "officer") return ["officer", "superadmin"];
+      if (currentRole === "superadmin") return ["superadmin", "officer"];
+      return ["user"];
+   };
+
   // Modal
   const [showBlockModal, setShowBlockModal] = useState(false);
   const [selectedUser, setSelectedUser] = useState(null);
@@ -113,16 +119,25 @@ function AdminDashboard() {
                                <p className="text-xs text-text-muted">{u.email}</p>
                             </td>
                             <td className="px-4 py-3">
+                                              {(() => {
+                                                 const roleOptions = getRoleOptions(u.role);
+                                                 const isRoleLocked = u._id === user._id || u.role === "user";
+                                                 return (
                                <select 
                                  className="text-xs bg-surface border border-border rounded-md px-2 py-1"
                                  value={u.role}
                                  onChange={(e) => handleRoleChange(u._id, e.target.value)}
-                                 disabled={u._id === user._id}
+                                                 disabled={isRoleLocked}
+                                                 title={u.role === "user" ? "Normal users cannot be promoted." : ""}
                                >
-                                 <option value="user">User</option>
-                                 <option value="officer">Officer</option>
-                                 <option value="superadmin">Super Admin</option>
+                                                 {roleOptions.map((roleValue) => (
+                                                    <option key={roleValue} value={roleValue}>
+                                                       {roleValue === "superadmin" ? "Super Admin" : roleValue.charAt(0).toUpperCase() + roleValue.slice(1)}
+                                                    </option>
+                                                 ))}
                                </select>
+                                                 );
+                                              })()}
                             </td>
                             <td className="px-4 py-3">
                                {u.isBlocked ? (
