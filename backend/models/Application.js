@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import ApplicationCounter from "./ApplicationCounter.js";
 
 const applicationSchema = new mongoose.Schema(
   {
@@ -99,16 +100,78 @@ const applicationSchema = new mongoose.Schema(
   { timestamps: true, versionKey: false }
 );
 
+const APPLICATION_NUMBER_PAD = 6;
+
+const buildApplicationNumber = (year, sequence) => {
+  return `PF-${year}-${String(sequence).padStart(APPLICATION_NUMBER_PAD, "0")}`;
+};
+
+const getCounterKey = (year) => `application-number-${year}`;
+
+const getNextSequenceForYear = async (year) => {
+  const key = getCounterKey(year);
+  const counter = await ApplicationCounter.findOneAndUpdate(
+    { key },
+    {
+      $inc: { sequence: 1 },
+      $setOnInsert: { key, sequence: 0 },
+    },
+    { new: true, upsert: true }
+  );
+
+  return counter.sequence;
+};
+
+const syncCounterToLatestExisting = async (ApplicationModel, year) => {
+  const latestForYear = await ApplicationModel.findOne({
+    applicationNumber: new RegExp(`^PF-${year}-\\d{${APPLICATION_NUMBER_PAD}}$`),
+  })
+    .sort({ applicationNumber: -1 })
+    .select("applicationNumber");
+
+  if (!latestForYear?.applicationNumber) {
+    return;
+  }
+
+  const parts = latestForYear.applicationNumber.split("-");
+  const latestSequence = Number(parts[2]);
+
+  if (!Number.isFinite(latestSequence)) {
+    return;
+  }
+
+  await ApplicationCounter.findOneAndUpdate(
+    { key: getCounterKey(year) },
+    { $max: { sequence: latestSequence }, $setOnInsert: { key: getCounterKey(year) } },
+    { new: true, upsert: true }
+  );
+};
+
 // Generate application number
 applicationSchema.pre("save", async function(next) {
-  if (this.status === "Submitted" && !this.applicationNumber) {
-    const year = new Date().getFullYear();
-    const count = await mongoose.model("Application").countDocuments({
-      createdAt: { $gte: new Date(`${year}-01-01`) }
-    });
-    this.applicationNumber = `PF-${year}-${String(count + 1).padStart(6, "0")}`;
+  try {
+    if (this.status === "Submitted" && !this.applicationNumber) {
+      const ApplicationModel = mongoose.model("Application");
+      const year = new Date().getFullYear();
+
+      let sequence = await getNextSequenceForYear(year);
+      let candidateNumber = buildApplicationNumber(year, sequence);
+
+      const alreadyExists = await ApplicationModel.exists({ applicationNumber: candidateNumber });
+      if (alreadyExists) {
+        // Handles historical data where old app numbers already exist but counter was not initialized.
+        await syncCounterToLatestExisting(ApplicationModel, year);
+        sequence = await getNextSequenceForYear(year);
+        candidateNumber = buildApplicationNumber(year, sequence);
+      }
+
+      this.applicationNumber = candidateNumber;
+    }
+
+    next();
+  } catch (error) {
+    next(error);
   }
-  next();
 });
 
 const Application = mongoose.model("Application", applicationSchema);

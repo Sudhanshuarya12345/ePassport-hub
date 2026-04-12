@@ -180,7 +180,18 @@ export const submitApplication = async (req, res, next) => {
     application.status = "Submitted";
     application.currentStep = 5;
     application.lastSavedAt = new Date();
-    await application.save();
+
+    try {
+      await application.save();
+    } catch (saveError) {
+      // Defense in depth: if a legacy numbering collision happens, regenerate once and retry.
+      if (saveError?.code === 11000 && saveError?.keyPattern?.applicationNumber) {
+        application.applicationNumber = undefined;
+        await application.save();
+      } else {
+        throw saveError;
+      }
+    }
 
     res.status(200).json({
       success: true,
