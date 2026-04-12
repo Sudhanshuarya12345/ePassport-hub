@@ -52,13 +52,26 @@ const blockAccount = async (user, reason, durationMs) => {
 // 1. Send OTP 
 export const sendOtp = async (req, res, next) => {
   try {
-    const { email } = req.body;
+    const { email, role = "user", officerId } = req.body;
     const normalizedEmail = email.toLowerCase().trim();
+    const requestedRole = role === "officer" ? "officer" : "user";
 
     // In a real app we check RegistrationBlock collection first
     const isBlocked = await RegistrationBlock.findOne({ identifier: normalizedEmail, identifierType: "email" });
     if (isBlocked && isBlocked.blockedUntil > new Date()) {
       throw new ApiError("Registration temporarily unavailable. Try again later.", 403);
+    }
+
+    // Officer registration requires a valid Officer ID before OTP can be sent.
+    if (requestedRole === "officer") {
+      if (!officerId) {
+        throw new ApiError("Officer ID is required.", 400);
+      }
+
+      const tokenObj = await OfficerToken.findOne({ token: officerId });
+      if (!tokenObj || tokenObj.isUsed || tokenObj.expiresAt < new Date() || tokenObj.revokedAt) {
+        throw new ApiError("The provided Officer ID is invalid or has expired.", 400);
+      }
     }
 
     // Verify User Uniqueness BEFORE sending OTP
@@ -70,8 +83,17 @@ export const sendOtp = async (req, res, next) => {
     // Generate 6-digit OTP using crypto.randomInt (not Math.random)
     const otp = crypto.randomInt(100000, 999999).toString();
     
-    // Dispatch to Bull queue
-    await queueEmail(normalizedEmail, "PassFlow Registration OTP", `Your PassFlow OTP is: ${otp}. This code expires in 10 minutes.`);
+    // Attempt to deliver the OTP email
+    try {
+      await queueEmail(normalizedEmail, "PassFlow Registration OTP", `Your PassFlow OTP is: ${otp}. This code expires in 10 minutes.`);
+    } catch (emailError) {
+      console.error("OTP email delivery failed:", emailError.message);
+      throw new ApiError(
+        "Unable to send OTP email. Please try again in a moment.",
+        502
+      );
+    }
+
     if (process.env.NODE_ENV !== "production") {
       console.log(`[DEV ONLY] OTP for ${normalizedEmail}: ${otp}`);
     }
@@ -121,10 +143,6 @@ export const register = async (req, res, next) => {
     if (existingUser) {
       throw new ApiError("An account with this email already exists.", 409);
     }
-    
-    // Mark OTP used
-    otpRecord.isUsed = true;
-    await otpRecord.save();
 
     // Officer ID mapping
     let matchedOfficerToken = null;
@@ -155,15 +173,26 @@ export const register = async (req, res, next) => {
       dateOfBirth,
       password,
       role: finalRole,
+      isEmailVerified: true,
       officerTokenUsed: matchedOfficerToken ? matchedOfficerToken._id : null,
       lastLoginAt: new Date(),
     });
 
-    if (matchedOfficerToken) {
-      matchedOfficerToken.isUsed = true;
-      matchedOfficerToken.usedAt = new Date();
-      matchedOfficerToken.usedBy = user._id;
-      await matchedOfficerToken.save();
+    try {
+      otpRecord.isUsed = true;
+      const finalizeWrites = [otpRecord.save()];
+
+      if (matchedOfficerToken) {
+        matchedOfficerToken.isUsed = true;
+        matchedOfficerToken.usedAt = new Date();
+        matchedOfficerToken.usedBy = user._id;
+        finalizeWrites.push(matchedOfficerToken.save());
+      }
+
+      await Promise.all(finalizeWrites);
+    } catch (finalizeError) {
+      await User.findByIdAndDelete(user._id).catch(() => {});
+      throw new ApiError("Registration could not be completed. Please try again.", 500);
     }
 
     await AuditLog.create({
@@ -196,14 +225,19 @@ export const login = async (req, res, next) => {
   try {
     const { email, password, officerId, asRole = "user" } = req.body;
     const normalizedEmail = email.trim().toLowerCase();
+    const requestedRole = asRole === "officer" ? "officer" : "user";
 
     // Step 1: Find user (Generic search, we don't reveal existence)
     const user = await User.findOne({ email: normalizedEmail }).select("+password");
 
     // Generic error msg per spec
-    const GENERIC_ERROR = asRole === "officer" 
+    const GENERIC_ERROR = requestedRole === "officer"
       ? "Invalid credentials. Please verify all fields." 
       : "Invalid credentials. Please check your email and password.";
+
+    const allowedPortalRoles = requestedRole === "officer"
+      ? ["officer"]
+      : ["user", "superadmin"];
 
     // Step 2 & 3: Check block status
     if (user && user.isBlocked) {
@@ -235,9 +269,10 @@ export const login = async (req, res, next) => {
     }
 
     // Step 4: Verify Password 
-    const isMatch = user && await bcrypt.compare(password, user.password);
+    const isMatch = user ? await bcrypt.compare(password, user.password) : false;
+    const hasPortalAccess = user ? allowedPortalRoles.includes(user.role) : false;
 
-    if (!isMatch || (user && user.role !== "superadmin" && user.role !== asRole && asRole !== "user")) {
+    if (!isMatch || !hasPortalAccess) {
        // Increment attempt counter safely even if user doesn't exist
        if (user) {
          user.loginAttempts = (user.loginAttempts || 0) + 1;
@@ -268,25 +303,33 @@ export const login = async (req, res, next) => {
        throw new ApiError(GENERIC_ERROR, 401);
     }
 
+    if (!user.isEmailVerified) {
+      throw new ApiError("Email verification pending. Please complete OTP verification before login.", 403);
+    }
+
     // Step 5: Officer ID verification (if login as officer)
-    if (asRole === "officer") {
-      // Must verify Officer ID unless is superadmin
-      if (user.role !== "superadmin" && user.role === "officer") {
-        if (!user.officerTokenUsed) {
-           throw new ApiError(GENERIC_ERROR, 401);
+    if (requestedRole === "officer") {
+      if (!user.officerTokenUsed) {
+         throw new ApiError(GENERIC_ERROR, 401);
+      }
+
+      // Fetch token String
+      const tokenRec = await OfficerToken.findById(user.officerTokenUsed);
+      const isOfficerIdValid = Boolean(
+        tokenRec &&
+        tokenRec.token === officerId &&
+        !tokenRec.revokedAt &&
+        tokenRec.expiresAt >= new Date()
+      );
+
+      if (!isOfficerIdValid) {
+        user.officerIdAttempts += 1;
+        if (user.officerIdAttempts >= 5) {
+          await blockAccount(user, "toomanyofficeridattempts", null);
+          throw new ApiError("Account restricted. Please contact Super Admin to unblock.", 403);
         }
-        
-        // Fetch token String
-        const tokenRec = await OfficerToken.findById(user.officerTokenUsed);
-        if (!tokenRec || tokenRec.token !== officerId) {
-          user.officerIdAttempts += 1;
-          if (user.officerIdAttempts >= 5) {
-            await blockAccount(user, "toomanyofficeridattempts", null);
-            throw new ApiError("Account restricted. Please contact Super Admin to unblock.", 403);
-          }
-          await user.save();
-          throw new ApiError(GENERIC_ERROR, 401);
-        }
+        await user.save();
+        throw new ApiError(GENERIC_ERROR, 401);
       }
     }
     
@@ -302,7 +345,7 @@ export const login = async (req, res, next) => {
       targetUser: user._id,
       performedBy: user._id,
       ipAddress: req.ip || req.headers['x-forwarded-for'] || 'unknown',
-      metadata: { role: user.role, asRole },
+      metadata: { role: user.role, asRole: requestedRole },
       timestamp: new Date()
     });
 

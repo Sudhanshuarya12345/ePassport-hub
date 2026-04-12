@@ -51,10 +51,10 @@ const smtpConfig = {
   pass: env("SMTP_PASS"),
   from: env("SMTP_FROM") || env("SMTP_USER"),
   service: env("SMTP_SERVICE"),
-  family: parseNumber(env("SMTP_DNS_FAMILY"), undefined),
-  connectionTimeout: parseNumber(env("SMTP_CONNECTION_TIMEOUT_MS", "15000"), 15000),
-  greetingTimeout: parseNumber(env("SMTP_GREETING_TIMEOUT_MS", "15000"), 15000),
-  socketTimeout: parseNumber(env("SMTP_SOCKET_TIMEOUT_MS", "25000"), 25000),
+  family: parseNumber(env("SMTP_DNS_FAMILY", "4"), 4),
+  connectionTimeout: parseNumber(env("SMTP_CONNECTION_TIMEOUT_MS", "5000"), 5000),
+  greetingTimeout: parseNumber(env("SMTP_GREETING_TIMEOUT_MS", "5000"), 5000),
+  socketTimeout: parseNumber(env("SMTP_SOCKET_TIMEOUT_MS", "10000"), 10000),
 };
 
 const isSmtpConfigured = () => {
@@ -170,11 +170,29 @@ const isRetryableNetworkError = (error) => {
   );
 };
 
+const SEND_TIMEOUT_MS = 20000; // Hard cap: entire SMTP flow must finish in 20s
+
 const sendEmailWithSmtp = async ({ to, subject, body }) => {
   if (!isSmtpConfigured()) {
-    throw new Error("SMTP settings are not fully configured.");
+    throw new Error(
+      "SMTP settings are not fully configured. Check SMTP_HOST (or SMTP_SERVICE), SMTP_USER, SMTP_PASS, and SMTP_FROM in your environment."
+    );
   }
 
+  // Wrap the entire primary + fallback flow in a hard timeout so the API
+  // never hangs for minutes waiting on unreachable SMTP servers.
+  return Promise.race([
+    _sendWithFallbacks({ to, subject, body }),
+    new Promise((_, reject) =>
+      setTimeout(
+        () => reject(new Error("Email delivery timed out. Please verify your SMTP configuration (host, port, credentials, DNS family).")),
+        SEND_TIMEOUT_MS
+      )
+    ),
+  ]);
+};
+
+const _sendWithFallbacks = async ({ to, subject, body }) => {
   const sendPayload = {
     from: smtpConfig.from,
     to,
@@ -187,6 +205,8 @@ const sendEmailWithSmtp = async ({ to, subject, body }) => {
   try {
     await transporter.sendMail(sendPayload);
   } catch (primaryError) {
+    console.error("Primary SMTP send failed:", primaryError.code || primaryError.message);
+
     if (!isRetryableNetworkError(primaryError)) {
       throw primaryError;
     }
@@ -199,6 +219,7 @@ const sendEmailWithSmtp = async ({ to, subject, body }) => {
         smtpTransporter = fallbackTransporter;
         return;
       } catch (fallbackError) {
+        console.error("  Fallback SMTP failed:", fallbackError.code || fallbackError.message);
         if (!isRetryableNetworkError(fallbackError)) {
           throw fallbackError;
         }
@@ -246,26 +267,42 @@ if (emailQueue) {
 }
 
 /**
+ * Hard timeout for the entire email send flow. This is a safety net above the
+ * SEND_TIMEOUT_MS inside sendEmailWithSmtp to guarantee the caller never hangs.
+ */
+const QUEUE_EMAIL_TIMEOUT_MS = 25000;
+
+/**
  * Pushes an email to the queue for background processing.
  */
 export const queueEmail = async (to, subject, body) => {
-  // If Redis queue is unavailable, fallback to direct SMTP call.
-  const isReady = emailQueue && emailQueue.client && emailQueue.client.status === "ready";
+  // Wrap everything in a hard timeout so the calling controller NEVER hangs.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), QUEUE_EMAIL_TIMEOUT_MS);
 
-  if (isReady) {
-    try {
-        const job = await emailQueue.add(
-          { to, subject, body },
-          { attempts: 3, backoff: 5000, removeOnComplete: true }
-        );
-        await job.finished();
-        return;
-    } catch (error) {
-      console.error("Failed to enqueue email job, falling back to direct SMTP send:", error.message);
-    }
+  try {
+    await Promise.race([
+      _doQueueEmail(to, subject, body),
+      new Promise((_, reject) => {
+        controller.signal.addEventListener("abort", () => {
+          reject(new Error("Email delivery timed out after 25 seconds. Check SMTP configuration."));
+        });
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
   }
+};
 
+const _doQueueEmail = async (to, subject, body) => {
+  console.log(`[Email] Sending to ${to} | SMTP configured: ${isSmtpConfigured()}`);
+
+  // Always use direct SMTP for transactional emails (OTP, etc.).
+  // The Bull/Redis queue is kept for future background batch emails,
+  // but for user-facing OTP flow, direct SMTP with timeout is more reliable.
+  console.log("[Email] Attempting direct SMTP send...");
   await sendEmailWithSmtp({ to, subject, body });
+  console.log("[Email] Sent via direct SMTP successfully.");
 };
 
 export default emailQueue;

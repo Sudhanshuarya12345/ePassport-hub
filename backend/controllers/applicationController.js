@@ -95,6 +95,10 @@ export const saveStep = async (req, res, next) => {
       throw new ApiError("Application not found.", 404);
     }
 
+    if (application.status !== "Pending") {
+      throw new ApiError("Application has already been submitted and can no longer be edited.", 403);
+    }
+
     if (step === 1) {
       if (!payload.fullName || !payload.dateOfBirth || !payload.phone || !payload.nationality) {
         throw new ApiError("Step 1 requires full name, date of birth, phone, and nationality.", 400);
@@ -151,6 +155,10 @@ export const submitApplication = async (req, res, next) => {
 
     if (!application) {
       throw new ApiError("Application not found.", 404);
+    }
+
+    if (application.status !== "Pending") {
+      throw new ApiError("Application has already been submitted.", 409);
     }
 
     const docsCount = await Document.countDocuments({ applicationId });

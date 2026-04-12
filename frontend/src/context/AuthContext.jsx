@@ -73,10 +73,12 @@ export function AuthProvider({ children }) {
     }
   };
 
-  const sendOtp = async (email) => {
+  const sendOtp = async (payload) => {
     setLoading(true);
     try {
-      const { data } = await api.post("/auth/send-otp", { email });
+      const requestPayload =
+        typeof payload === "string" ? { email: payload } : payload;
+      const { data } = await api.post("/auth/send-otp", requestPayload);
       return data;
     } finally {
       setLoading(false);

@@ -26,6 +26,60 @@ const app = express();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const normalizeOrigin = (origin = "") => String(origin).trim().replace(/\/+$/, "");
+const parseAllowedOrigins = (rawOrigins) => {
+  return String(rawOrigins || "")
+    .split(",")
+    .map((origin) => normalizeOrigin(origin))
+    .filter(Boolean);
+};
+
+const allowedOrigins = parseAllowedOrigins(process.env.CLIENT_URL || "http://localhost:5173");
+
+const isOriginAllowed = (origin) => {
+  const normalizedOrigin = normalizeOrigin(origin);
+
+  return allowedOrigins.some((allowedOrigin) => {
+    if (allowedOrigin === "*") {
+      return true;
+    }
+
+    if (allowedOrigin.startsWith("*.")) {
+      try {
+        const { hostname } = new URL(normalizedOrigin);
+        return hostname.endsWith(allowedOrigin.slice(1));
+      } catch {
+        return false;
+      }
+    }
+
+    return allowedOrigin === normalizedOrigin;
+  });
+};
+
+const cspConnectSources = Array.from(
+  new Set([
+    "'self'",
+    ...allowedOrigins.filter((origin) => origin !== "*" && !origin.startsWith("*.")),
+  ])
+);
+
+if (cspConnectSources.length === 1) {
+  cspConnectSources.push("http://localhost:5173");
+}
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    if (!origin || isOriginAllowed(origin)) {
+      return callback(null, true);
+    }
+
+    return callback(null, false);
+  },
+  credentials: true,
+  optionsSuccessStatus: 204,
+};
+
 /* ── Security Middleware ─────────────────────────────────────────────────── */
 // Helmet: sets secure HTTP headers (HSTS, X-Frame-Options, CSP, etc.)
 app.use(
@@ -37,7 +91,7 @@ app.use(
         styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
         fontSrc: ["'self'", "https://fonts.gstatic.com"],
         imgSrc: ["'self'", "data:", "blob:"],
-        connectSrc: ["'self'", process.env.CLIENT_URL || "http://localhost:5173"],
+        connectSrc: cspConnectSources,
       },
     },
     crossOriginEmbedderPolicy: false, // Allow cross-origin for fonts
@@ -51,12 +105,8 @@ app.use(mongoSanitize());
 app.use(hpp());
 
 // CORS — locked to frontend origin only
-app.use(
-  cors({
-    origin: process.env.CLIENT_URL || "http://localhost:5173",
-    credentials: true,
-  })
-);
+app.use(cors(corsOptions));
+app.options("*", cors(corsOptions));
 
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));

@@ -8,7 +8,8 @@ import { useForm } from "react-hook-form";
 import { useAuth } from "../context/AuthContext";
 import { motion, AnimatePresence } from "framer-motion";
 import Button from "../components/ui/Button";
-import { Lock, Mail, User, ArrowLeft, Shield, Zap, FileCheck, Eye, EyeOff, Sparkles, X, Phone, MapPin, Calendar, BadgeCheck } from "lucide-react";
+import { Lock, Mail, User, ArrowLeft, Shield, Zap, FileCheck, Eye, EyeOff, Sparkles, X, MapPin, Calendar, BadgeCheck } from "lucide-react";
+import { COUNTRY_CODE_OPTIONS, formatInternationalPhone, isValidInternationalPhone } from "../utils/phone";
 
 const getPasswordStrength = (pw) => {
   if (!pw) return { score: 0, label: "", color: "" };
@@ -24,6 +25,35 @@ const getPasswordStrength = (pw) => {
   if (score <= 3) return { score: 3, label: "Good", color: "bg-amber-500" };
   if (score <= 4) return { score: 4, label: "Strong", color: "bg-emerald-500" };
   return { score: 5, label: "Very Strong", color: "bg-emerald-600" };
+};
+
+const isPasswordPolicyValid = (pw) => {
+  const value = String(pw || "");
+  return (
+    value.length >= 12 &&
+    /[A-Z]/.test(value) &&
+    /[a-z]/.test(value) &&
+    /[0-9]/.test(value) &&
+    /[^A-Za-z0-9]/.test(value)
+  );
+};
+
+const isAtLeastAge = (dobValue, minimumAge) => {
+  const value = String(dobValue || "").trim();
+  if (!value) return false;
+
+  const dob = new Date(value);
+  if (Number.isNaN(dob.getTime())) return false;
+
+  const today = new Date();
+  let age = today.getFullYear() - dob.getFullYear();
+  const monthDiff = today.getMonth() - dob.getMonth();
+
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dob.getDate())) {
+    age -= 1;
+  }
+
+  return age >= minimumAge;
 };
 
 function LoginPage() {
@@ -48,7 +78,8 @@ function LoginPage() {
     defaultValues: {
       name: "",
       email: "",
-      phone: "",
+      phoneCountryCode: "+91",
+      phoneLocalNumber: "",
       city: "",
       dateOfBirth: "",
       password: "",
@@ -59,7 +90,66 @@ function LoginPage() {
   });
 
   const passwordValue = watch("password");
+  const confirmPasswordValue = watch("confirmPassword");
+  const officerIdValue = watch("officerId");
+  const nameValue = watch("name");
+  const emailValue = watch("email");
+  const phoneCountryCodeValue = watch("phoneCountryCode");
+  const phoneLocalNumberValue = watch("phoneLocalNumber");
+  const cityValue = watch("city");
+  const dateOfBirthValue = watch("dateOfBirth");
+  const minimumAge = role === "user" ? 15 : 18;
   const strength = useMemo(() => getPasswordStrength(passwordValue), [passwordValue]);
+  const isPasswordValid = useMemo(() => isPasswordPolicyValid(passwordValue), [passwordValue]);
+  const isPhoneValid = useMemo(
+    () => isValidInternationalPhone(formatInternationalPhone(phoneCountryCodeValue, phoneLocalNumberValue)),
+    [phoneCountryCodeValue, phoneLocalNumberValue]
+  );
+  const isDobAgeValid = useMemo(
+    () => isAtLeastAge(dateOfBirthValue, minimumAge),
+    [dateOfBirthValue, minimumAge]
+  );
+  const isPasswordMismatch =
+    mode === "register" &&
+    regStep === 1 &&
+    Boolean(confirmPasswordValue) &&
+    passwordValue !== confirmPasswordValue;
+
+  const isStepOneReadyForOtp = useMemo(() => {
+    if (mode !== "register" || regStep !== 1) return true;
+
+    const sharedFieldsValid = [
+      nameValue,
+      emailValue,
+      phoneCountryCodeValue,
+      phoneLocalNumberValue,
+      cityValue,
+      dateOfBirthValue,
+      passwordValue,
+      confirmPasswordValue,
+    ].every((field) => String(field || "").trim() !== "");
+
+    const officerFieldValid = role === "officer" ? String(officerIdValue || "").trim() !== "" : true;
+
+    return sharedFieldsValid && officerFieldValid && isPasswordValid && isPhoneValid && !isPasswordMismatch && isDobAgeValid;
+  }, [
+    mode,
+    regStep,
+    nameValue,
+    emailValue,
+    phoneCountryCodeValue,
+    phoneLocalNumberValue,
+    cityValue,
+    dateOfBirthValue,
+    passwordValue,
+    confirmPasswordValue,
+    role,
+    officerIdValue,
+    isPasswordValid,
+    isPhoneValid,
+    isPasswordMismatch,
+    isDobAgeValid,
+  ]);
 
   const handleSendOtp = async () => {
     try {
@@ -70,13 +160,26 @@ function LoginPage() {
           setError("Passwords do not match.");
           return;
        }
-       if (strength.score < 4) {
-          // Based strictly on spec regex, it must have 12 chars + mixed content
+       if (!isPasswordValid) {
           setError("Password does not meet the minimum requirements.");
           return;
        }
+       if (!isAtLeastAge(values.dateOfBirth, minimumAge)) {
+         setError(`Must be ${minimumAge} or older.`);
+         return;
+       }
 
-       await sendOtp(values.email);
+       const formattedPhone = formatInternationalPhone(values.phoneCountryCode, values.phoneLocalNumber);
+       if (!isValidInternationalPhone(formattedPhone)) {
+         setError("Enter a valid mobile number with country code.");
+         return;
+       }
+
+       await sendOtp({
+         email: values.email,
+         role,
+         ...(role === "officer" ? { officerId: values.officerId } : {}),
+       });
        setRegStep(2);
     } catch (e) {
        setError(e?.response?.data?.message || "Failed to send OTP.");
@@ -105,8 +208,16 @@ function LoginPage() {
          } else if (regStep === 2) {
             const endpoint = `/auth/register/${role}`;
             const payload = {
-               ...values,
+            name: values.name,
+            email: values.email,
+            phone: formatInternationalPhone(values.phoneCountryCode, values.phoneLocalNumber),
+            city: values.city,
+            dateOfBirth: values.dateOfBirth,
+            password: values.password,
+            confirmPassword: values.confirmPassword,
+            otp: values.otp,
                role,
+            ...(role === "officer" ? { officerId: values.officerId } : {}),
             };
             await register(endpoint, payload);
             const next = location.state?.from || "/onboarding";
@@ -141,7 +252,7 @@ function LoginPage() {
              <div className="mb-6 flex gap-1 rounded-xl bg-surface-subtle p-1">
               {["user", "officer"].map((r) => (
                 <button
-                  key={r} type="button" onClick={() => { setRole(r); setRegStep(1); setError(""); }}
+                  key={r} type="button" onClick={() => { setRole(r); setRegStep(1); setError(""); if (r === "user") setValue("officerId", ""); }}
                   className={`relative flex-1 rounded-lg px-3 py-2 text-xs font-bold transition-all ${
                     role === r ? "text-primary-700" : "text-text-secondary"
                   }`}
@@ -153,6 +264,11 @@ function LoginPage() {
                 </button>
               ))}
             </div>
+            {role === "user" && (
+              <p className="mb-4 text-xs text-text-muted">
+                Super Admin accounts also sign in through User Portal.
+              </p>
+            )}
 
             <div className="mb-6 flex gap-3 border-b border-border pb-4">
                <button type="button" onClick={() => { setMode("login"); setRegStep(1); setError(""); }} className={`text-sm font-bold ${mode === "login" ? "text-text-primary" : "text-text-muted"}`}>Log in</button>
@@ -174,10 +290,30 @@ function LoginPage() {
                         
                         <div className="col-span-2">
                            <label className="label">Phone Number <span className="text-red-400">*</span></label>
-                           <div className="relative">
-                             <Phone size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted" />
-                             <input className="input pl-10" placeholder="+919876543210" {...formRegister("phone", { required: "Required" })} />
+                           <div className="grid grid-cols-[148px_1fr] gap-2">
+                             <select
+                               className="input px-3"
+                               {...formRegister("phoneCountryCode", { required: "Required" })}
+                             >
+                               {COUNTRY_CODE_OPTIONS.map((option) => (
+                                 <option key={option.value} value={option.value}>
+                                   {option.label}
+                                 </option>
+                               ))}
+                             </select>
+                             <input
+                               className="input"
+                               placeholder="9876543210"
+                               inputMode="tel"
+                               {...formRegister("phoneLocalNumber", {
+                                 required: "Required",
+                                 pattern: { value: /^\d{6,14}$/, message: "Enter valid mobile number" },
+                               })}
+                             />
                            </div>
+                           {errors.phoneLocalNumber?.message && (
+                             <p className="mt-1 text-xs text-red-500">{errors.phoneLocalNumber.message}</p>
+                           )}
                         </div>
 
                         <div>
@@ -258,9 +394,33 @@ function LoginPage() {
                  </motion.div>
               )}
 
+                {mode === "register" && regStep === 1 && passwordValue && !isPasswordValid && (
+                  <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700">
+                    Password must be at least 12 characters and include uppercase, lowercase, number, and special character.
+                  </p>
+                )}
+
+                {mode === "register" && regStep === 1 && isPasswordMismatch && (
+                  <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700">
+                    Password and confirm password must match.
+                  </p>
+                )}
+
+                {mode === "register" && regStep === 1 && phoneLocalNumberValue && !isPhoneValid && (
+                  <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700">
+                    Enter a valid mobile number with country code.
+                  </p>
+                )}
+
+                {mode === "register" && regStep === 1 && dateOfBirthValue && !isDobAgeValid && (
+                  <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700">
+                    {`Must be ${minimumAge} or older.`}
+                  </p>
+                )}
+
               {error && <p className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-600">{error}</p>}
 
-              <Button type="submit" disabled={loading} className="w-full py-3">
+                <Button type="submit" disabled={loading || !isStepOneReadyForOtp} className="w-full py-3">
                 {loading ? "Processing..." : (mode === "login" ? "Login" : (regStep === 1 ? "Continue" : "Complete Registration"))}
               </Button>
             </form>

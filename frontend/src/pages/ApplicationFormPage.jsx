@@ -5,13 +5,17 @@ import { motion, AnimatePresence } from "framer-motion";
 import { StaggerContainer, FadeIn } from "../components/ui/Motion";
 import GlassCard from "../components/ui/GlassCard";
 import Button from "../components/ui/Button";
-import FloatingInput from "../components/ui/FloatingInput";
 import ProgressBar from "../components/ProgressBar";
 import SaveStatus from "../components/SaveStatus";
 import Tooltip from "../components/Tooltip";
 import useSaveState from "../hooks/useSaveState";
 import { getApplicationApi, saveStepApi } from "../services/applicationService";
-import { ChevronRight, ChevronLeft, AlertCircle, ArrowRight, User2, MapPin, Fingerprint, CheckSquare, Loader2, Users, Phone } from "lucide-react";
+import { ChevronRight, ChevronLeft, AlertCircle, ArrowRight, User2, MapPin, Fingerprint, CheckSquare, Loader2, Users } from "lucide-react";
+import {
+  COUNTRY_CODE_OPTIONS,
+  formatInternationalPhone,
+  splitInternationalPhone,
+} from "../utils/phone";
 
 const stepMeta = [
   { icon: User2, label: "Personal Details", color: "bg-blue-50 text-blue-600" },
@@ -24,10 +28,10 @@ const stepMeta = [
 const totalSteps = 5;
 
 const stepFieldMap = {
-  1: ["fullName", "dateOfBirth", "phone", "nationality"],
+  1: ["fullName", "dateOfBirth", "phoneLocalNumber", "nationality"],
   2: ["addressLine1", "city", "state", "postalCode", "country"],
   3: ["fatherName", "motherName", "maritalStatus"],
-  4: ["nationalId", "occupation", "emergencyContact"],
+  4: ["nationalId", "occupation", "emergencyLocalNumber"],
   5: [],
 };
 
@@ -64,12 +68,13 @@ function ApplicationFormPage() {
     trigger,
     reset,
     getValues,
-    formState: { errors, isDirty },
+    formState: { errors },
   } = useForm({
     defaultValues: {
       fullName: "",
       dateOfBirth: "",
-      phone: "",
+      phoneCountryCode: "+91",
+      phoneLocalNumber: "",
       nationality: "",
       addressLine1: "",
       city: "",
@@ -82,7 +87,8 @@ function ApplicationFormPage() {
       maritalStatus: "",
       nationalId: "",
       occupation: "",
-      emergencyContact: "",
+      emergencyCountryCode: "+91",
+      emergencyLocalNumber: "",
       reviewAccepted: false,
     },
   });
@@ -92,11 +98,20 @@ function ApplicationFormPage() {
       setLoading(true);
       const { data } = await getApplicationApi(id);
       const app = data.data.application;
+
+      if (app.status !== "Pending") {
+        navigate(`/application/${id}/confirmation`, { replace: true });
+        return;
+      }
+
+      const parsedPhone = splitInternationalPhone(app.personalDetails?.phone || "", "+91");
+      const parsedEmergency = splitInternationalPhone(app.identityDetails?.emergencyContact || "", "+91");
       setStep(app.currentStep || 1);
       reset({
         fullName: app.personalDetails?.fullName || "",
         dateOfBirth: app.personalDetails?.dateOfBirth ? new Date(app.personalDetails.dateOfBirth).toISOString().split('T')[0] : "",
-        phone: app.personalDetails?.phone || "",
+        phoneCountryCode: parsedPhone.countryCode,
+        phoneLocalNumber: parsedPhone.localNumber,
         nationality: app.personalDetails?.nationality || "",
         addressLine1: app.addressDetails?.addressLine1 || "",
         city: app.addressDetails?.city || "",
@@ -109,7 +124,8 @@ function ApplicationFormPage() {
         maritalStatus: app.familyDetails?.maritalStatus || "",
         nationalId: app.identityDetails?.nationalId || "",
         occupation: app.identityDetails?.occupation || "",
-        emergencyContact: app.identityDetails?.emergencyContact || "",
+        emergencyCountryCode: parsedEmergency.countryCode,
+        emergencyLocalNumber: parsedEmergency.localNumber,
         reviewAccepted: false,
       });
       markSaved(app.lastSavedAt);
@@ -122,14 +138,14 @@ function ApplicationFormPage() {
 
   useEffect(() => {
     loadApplication();
-  }, [id]);
+  }, [id, navigate]);
 
   const payloadByStep = useMemo(
     () => ({
       1: (v) => ({
         fullName: v.fullName,
         dateOfBirth: v.dateOfBirth,
-        phone: v.phone,
+        phone: formatInternationalPhone(v.phoneCountryCode, v.phoneLocalNumber),
         nationality: v.nationality,
       }),
       2: (v) => ({
@@ -148,7 +164,7 @@ function ApplicationFormPage() {
       4: (v) => ({
         nationalId: v.nationalId,
         occupation: v.occupation,
-        emergencyContact: v.emergencyContact,
+        emergencyContact: formatInternationalPhone(v.emergencyCountryCode, v.emergencyLocalNumber),
       }),
       5: () => ({ review: true }),
     }),
@@ -278,20 +294,26 @@ function ApplicationFormPage() {
                     </div>
                     <div className="grid gap-5 md:grid-cols-2">
                       <div className="md:col-span-2">
-                         <FloatingInput 
-                           id="fullName" 
-                           label="Full Name" 
-                           required
-                           error={errors.fullName?.message}
-                           {...register("fullName", { required: "Full name is required" })} 
-                         />
+                        <div className="flex flex-col gap-1.5">
+                          <label className="label" htmlFor="fullName">Full Name <span className="text-red-400">*</span></label>
+                          <input
+                            id="fullName"
+                            className="input"
+                            aria-label="Full name"
+                            {...register("fullName", { required: "Full name is required" })}
+                          />
+                          {errors.fullName?.message && (
+                            <p className="text-xs text-red-500">{errors.fullName.message}</p>
+                          )}
+                        </div>
                       </div>
                       <div className="md:col-span-2">
                          <div className="flex flex-col gap-1.5">
-                            <label className="label">Date of Birth <span className="text-red-400">*</span></label>
+                            <label className="label" htmlFor="dateOfBirth">Date of Birth <span className="text-red-400">*</span></label>
                             <input 
+                              id="dateOfBirth"
                               type="date" 
-                              className="input pt-[14px] pb-[14px] text-text-primary uppercase"
+                              className="input"
                               aria-label="Date of birth"
                               {...register("dateOfBirth", { required: "DOB is required" })} 
                             />
@@ -300,21 +322,49 @@ function ApplicationFormPage() {
                             )}
                          </div>
                       </div>
-                      <FloatingInput 
-                        id="phone" 
-                        label="Phone Number" 
-                        required
-                        inputMode="numeric"
-                        error={errors.phone?.message}
-                        {...register("phone", { required: "Phone number is required" })} 
-                      />
-                      <FloatingInput 
-                        id="nationality" 
-                        label="Nationality" 
-                        required
-                        error={errors.nationality?.message}
-                        {...register("nationality", { required: "Nationality is required" })} 
-                      />
+                      <div>
+                        <label className="label">Phone Number <span className="text-red-400">*</span></label>
+                        <div className="grid grid-cols-[148px_minmax(0,1fr)] items-stretch gap-2">
+                          <select
+                            className="input h-13 appearance-none bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20width%3D%2220%22%20height%3D%2220%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M6%209L12%2015L18%209%22%20stroke%3D%22%23475569%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E')] bg-[length:1rem] bg-[right_0.75rem_center] bg-no-repeat px-3 pr-9"
+                            aria-label="Phone country code"
+                            {...register("phoneCountryCode", { required: "Country code is required" })}
+                          >
+                            {COUNTRY_CODE_OPTIONS.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            className="input h-13"
+                            placeholder="9876543210"
+                            inputMode="tel"
+                            aria-label="Phone number"
+                            {...register("phoneLocalNumber", {
+                              required: "Phone number is required",
+                              pattern: { value: /^\d{6,14}$/, message: "Enter a valid mobile number" },
+                            })}
+                          />
+                        </div>
+                        {(errors.phoneCountryCode?.message || errors.phoneLocalNumber?.message) && (
+                          <p className="mt-1.5 text-xs text-red-500">
+                            {errors.phoneLocalNumber?.message || errors.phoneCountryCode?.message}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label className="label" htmlFor="nationality">Nationality <span className="text-red-400">*</span></label>
+                        <input
+                          id="nationality"
+                          className="input h-13"
+                          aria-label="Nationality"
+                          {...register("nationality", { required: "Nationality is required" })}
+                        />
+                        {errors.nationality?.message && (
+                          <p className="text-xs text-red-500">{errors.nationality.message}</p>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -324,43 +374,68 @@ function ApplicationFormPage() {
                     <h2 className="text-lg font-bold text-primary-700">Address Details</h2>
                     <div className="grid gap-5 md:grid-cols-2">
                       <div className="md:col-span-2">
-                         <FloatingInput 
-                           id="addressLine1" 
-                           label="Address Line 1" 
-                           required
-                           error={errors.addressLine1?.message}
-                           {...register("addressLine1", { required: "Address is required" })} 
-                         />
+                        <div className="flex flex-col gap-1.5">
+                          <label className="label" htmlFor="addressLine1">Address Line 1 <span className="text-red-400">*</span></label>
+                          <input
+                            id="addressLine1"
+                            className="input"
+                            aria-label="Address line 1"
+                            {...register("addressLine1", { required: "Address is required" })}
+                          />
+                          {errors.addressLine1?.message && (
+                            <p className="text-xs text-red-500">{errors.addressLine1.message}</p>
+                          )}
+                        </div>
                       </div>
-                      <FloatingInput 
-                        id="city" 
-                        label="City" 
-                        required
-                        error={errors.city?.message}
-                        {...register("city", { required: "City is required" })} 
-                      />
-                      <FloatingInput 
-                        id="state" 
-                        label="State" 
-                        required
-                        error={errors.state?.message}
-                        {...register("state", { required: "State is required" })} 
-                      />
-                      <FloatingInput 
-                        id="postalCode" 
-                        label="Postal Code" 
-                        required
-                        inputMode="numeric"
-                        error={errors.postalCode?.message}
-                        {...register("postalCode", { required: "Postal code is required" })} 
-                      />
-                      <FloatingInput 
-                        id="country" 
-                        label="Country" 
-                        required
-                        error={errors.country?.message}
-                        {...register("country", { required: "Country is required" })} 
-                      />
+                      <div className="flex flex-col gap-1.5">
+                        <label className="label" htmlFor="city">City <span className="text-red-400">*</span></label>
+                        <input
+                          id="city"
+                          className="input"
+                          aria-label="City"
+                          {...register("city", { required: "City is required" })}
+                        />
+                        {errors.city?.message && (
+                          <p className="text-xs text-red-500">{errors.city.message}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="label" htmlFor="state">State <span className="text-red-400">*</span></label>
+                        <input
+                          id="state"
+                          className="input"
+                          aria-label="State"
+                          {...register("state", { required: "State is required" })}
+                        />
+                        {errors.state?.message && (
+                          <p className="text-xs text-red-500">{errors.state.message}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="label" htmlFor="postalCode">Postal Code <span className="text-red-400">*</span></label>
+                        <input
+                          id="postalCode"
+                          className="input"
+                          inputMode="numeric"
+                          aria-label="Postal code"
+                          {...register("postalCode", { required: "Postal code is required" })}
+                        />
+                        {errors.postalCode?.message && (
+                          <p className="text-xs text-red-500">{errors.postalCode.message}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="label" htmlFor="country">Country <span className="text-red-400">*</span></label>
+                        <input
+                          id="country"
+                          className="input"
+                          aria-label="Country"
+                          {...register("country", { required: "Country is required" })}
+                        />
+                        {errors.country?.message && (
+                          <p className="text-xs text-red-500">{errors.country.message}</p>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -372,31 +447,47 @@ function ApplicationFormPage() {
                       <Tooltip text="Enter names as per official records. Spouse name is optional if unmarried." />
                     </div>
                     <div className="grid gap-5 md:grid-cols-2">
-                      <FloatingInput 
-                        id="fatherName" 
-                        label="Father's Name" 
-                        required
-                        error={errors.fatherName?.message}
-                        {...register("fatherName", { required: "Father's name is required" })} 
-                      />
-                      <FloatingInput 
-                        id="motherName" 
-                        label="Mother's Name" 
-                        required
-                        error={errors.motherName?.message}
-                        {...register("motherName", { required: "Mother's name is required" })} 
-                      />
-                      <FloatingInput 
-                        id="spouseName" 
-                        label="Spouse's Name (if applicable)" 
-                        error={errors.spouseName?.message}
-                        {...register("spouseName")} 
-                      />
-                      <div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="label" htmlFor="fatherName">Father's Name <span className="text-red-400">*</span></label>
+                        <input
+                          id="fatherName"
+                          className="input"
+                          aria-label="Father's name"
+                          {...register("fatherName", { required: "Father's name is required" })}
+                        />
+                        {errors.fatherName?.message && (
+                          <p className="text-xs text-red-500">{errors.fatherName.message}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="label" htmlFor="motherName">Mother's Name <span className="text-red-400">*</span></label>
+                        <input
+                          id="motherName"
+                          className="input"
+                          aria-label="Mother's name"
+                          {...register("motherName", { required: "Mother's name is required" })}
+                        />
+                        {errors.motherName?.message && (
+                          <p className="text-xs text-red-500">{errors.motherName.message}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-1.5">
+                        <label className="label" htmlFor="spouseName">Spouse's Name (if applicable)</label>
+                        <input
+                          id="spouseName"
+                          className="input"
+                          aria-label="Spouse's name"
+                          {...register("spouseName")}
+                        />
+                        {errors.spouseName?.message && (
+                          <p className="text-xs text-red-500">{errors.spouseName.message}</p>
+                        )}
+                      </div>
+                      <div className="flex flex-col gap-1.5">
                         <label className="label" htmlFor="maritalStatus">Marital Status <span className="text-red-400">*</span></label>
                         <select 
                           id="maritalStatus" 
-                          className="input mt-1.5 appearance-none bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M6%209L12%2015L18%209%22%20stroke%3D%22%23475569%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E')] bg-[length:1.25rem] bg-[right_1rem_center] bg-no-repeat"
+                          className="input appearance-none bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M6%209L12%2015L18%209%22%20stroke%3D%22%23475569%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E')] bg-[length:1.25rem] bg-[right_1rem_center] bg-no-repeat"
                           aria-label="Marital status"
                           {...register("maritalStatus", { required: "Marital status is required" })}
                         >
@@ -407,7 +498,7 @@ function ApplicationFormPage() {
                           <option value="Widowed">Widowed</option>
                         </select>
                         {errors.maritalStatus?.message && (
-                          <p className="mt-1.5 text-xs text-red-500">{errors.maritalStatus.message}</p>
+                          <p className="text-xs text-red-500">{errors.maritalStatus.message}</p>
                         )}
                       </div>
                     </div>
@@ -422,29 +513,62 @@ function ApplicationFormPage() {
                     </div>
                     <div className="grid gap-5 md:grid-cols-2">
                       <div className="md:col-span-2">
-                        <FloatingInput 
-                           id="nationalId" 
-                           label="National ID Number" 
-                           required
-                           error={errors.nationalId?.message}
-                           {...register("nationalId", { required: "National ID is required" })} 
-                         />
+                        <div className="flex flex-col gap-1.5">
+                          <label className="label" htmlFor="nationalId">National ID Number <span className="text-red-400">*</span></label>
+                          <input
+                            id="nationalId"
+                            className="input"
+                            aria-label="National ID number"
+                            {...register("nationalId", { required: "National ID is required" })}
+                          />
+                          {errors.nationalId?.message && (
+                            <p className="text-xs text-red-500">{errors.nationalId.message}</p>
+                          )}
+                        </div>
                       </div>
-                      <FloatingInput 
-                         id="occupation" 
-                         label="Occupation" 
-                         required
-                         error={errors.occupation?.message}
-                         {...register("occupation", { required: "Occupation is required" })} 
-                       />
-                      <FloatingInput 
-                         id="emergencyContact" 
-                         label="Emergency Contact Phone" 
-                         required
-                         inputMode="tel"
-                         error={errors.emergencyContact?.message}
-                         {...register("emergencyContact", { required: "Emergency contact is required" })} 
-                       />
+                      <div className="flex flex-col gap-1.5">
+                        <label className="label" htmlFor="occupation">Occupation <span className="text-red-400">*</span></label>
+                        <input
+                          id="occupation"
+                          className="input"
+                          aria-label="Occupation"
+                          {...register("occupation", { required: "Occupation is required" })}
+                        />
+                        {errors.occupation?.message && (
+                          <p className="text-xs text-red-500">{errors.occupation.message}</p>
+                        )}
+                      </div>
+                      <div>
+                        <label className="label">Emergency Contact Phone <span className="text-red-400">*</span></label>
+                        <div className="grid grid-cols-[148px_minmax(0,1fr)] items-stretch gap-2">
+                          <select
+                            className="input h-14 appearance-none bg-[url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20width%3D%2220%22%20height%3D%2220%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cpath%20d%3D%22M6%209L12%2015L18%209%22%20stroke%3D%22%23475569%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E')] bg-[length:1rem] bg-[right_0.75rem_center] bg-no-repeat px-3 pr-9"
+                            aria-label="Emergency contact country code"
+                            {...register("emergencyCountryCode", { required: "Country code is required" })}
+                          >
+                            {COUNTRY_CODE_OPTIONS.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            className="input h-14"
+                            placeholder="9876543210"
+                            inputMode="tel"
+                            aria-label="Emergency contact phone"
+                            {...register("emergencyLocalNumber", {
+                              required: "Emergency contact is required",
+                              pattern: { value: /^\d{6,14}$/, message: "Enter a valid mobile number" },
+                            })}
+                          />
+                        </div>
+                        {(errors.emergencyCountryCode?.message || errors.emergencyLocalNumber?.message) && (
+                          <p className="mt-1.5 text-xs text-red-500">
+                            {errors.emergencyLocalNumber?.message || errors.emergencyCountryCode?.message}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -459,10 +583,36 @@ function ApplicationFormPage() {
                     {/* Quick Summary */}
                     <div className="space-y-3">
                       {[
-                        { title: "Personal", fields: [["Name", getValues("fullName")], ["Phone", getValues("phone")], ["Nationality", getValues("nationality")]] },
+                        {
+                          title: "Personal",
+                          fields: [
+                            ["Name", getValues("fullName")],
+                            [
+                              "Phone",
+                              formatInternationalPhone(
+                                getValues("phoneCountryCode"),
+                                getValues("phoneLocalNumber")
+                              ),
+                            ],
+                            ["Nationality", getValues("nationality")],
+                          ],
+                        },
                         { title: "Address", fields: [["City", getValues("city")], ["State", getValues("state")], ["Country", getValues("country")]] },
                         { title: "Family", fields: [["Father", getValues("fatherName")], ["Mother", getValues("motherName")], ["Status", getValues("maritalStatus")]] },
-                        { title: "Identity", fields: [["National ID", getValues("nationalId")], ["Occupation", getValues("occupation")]] },
+                        {
+                          title: "Identity",
+                          fields: [
+                            ["National ID", getValues("nationalId")],
+                            ["Occupation", getValues("occupation")],
+                            [
+                              "Emergency Contact",
+                              formatInternationalPhone(
+                                getValues("emergencyCountryCode"),
+                                getValues("emergencyLocalNumber")
+                              ),
+                            ],
+                          ],
+                        },
                       ].map((section) => (
                         <div key={section.title} className="rounded-xl border border-border bg-surface-subtle p-4">
                           <p className="text-xs font-bold uppercase tracking-wider text-text-muted mb-2">{section.title}</p>
