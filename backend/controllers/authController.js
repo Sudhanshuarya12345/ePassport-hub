@@ -70,8 +70,17 @@ export const sendOtp = async (req, res, next) => {
     // Generate 6-digit OTP using crypto.randomInt (not Math.random)
     const otp = crypto.randomInt(100000, 999999).toString();
     
-    // Dispatch to Bull queue
-    await queueEmail(normalizedEmail, "PassFlow Registration OTP", `Your PassFlow OTP is: ${otp}. This code expires in 10 minutes.`);
+    // Attempt to deliver the OTP email
+    try {
+      await queueEmail(normalizedEmail, "PassFlow Registration OTP", `Your PassFlow OTP is: ${otp}. This code expires in 10 minutes.`);
+    } catch (emailError) {
+      console.error("OTP email delivery failed:", emailError.message);
+      throw new ApiError(
+        "Unable to send OTP email. Please try again in a moment.",
+        502
+      );
+    }
+
     if (process.env.NODE_ENV !== "production") {
       console.log(`[DEV ONLY] OTP for ${normalizedEmail}: ${otp}`);
     }
