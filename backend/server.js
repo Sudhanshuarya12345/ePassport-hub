@@ -25,16 +25,87 @@ connectDB();
 const app = express();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const DEFAULT_CLIENT_ORIGINS = [
+  "http://localhost:5173",
+  "https://e-passport-hub.vercel.app",
+  "https://epassport-hub.vercel.app",
+];
 
 const normalizeOrigin = (origin = "") => String(origin).trim().replace(/\/+$/, "");
+const toLower = (value = "") => String(value).toLowerCase();
+
+const normalizeConfiguredOrigin = (origin = "") => {
+  const normalized = normalizeOrigin(origin);
+  if (!normalized || normalized === "*" || normalized.startsWith("*.") || /^https?:\/\/\*\./i.test(normalized)) {
+    return normalized;
+  }
+
+  if (/^https?:\/\//i.test(normalized)) {
+    return normalized;
+  }
+
+  // Deployment UIs sometimes store hostnames without protocol.
+  const isLocalhost = /^localhost(?::\d+)?$/i.test(normalized) || /^127\.0\.0\.1(?::\d+)?$/i.test(normalized);
+  return `${isLocalhost ? "http" : "https"}://${normalized}`;
+};
+
+const isWildcardOriginPattern = (origin = "") => {
+  const normalized = normalizeOrigin(origin);
+  return normalized.startsWith("*.") || /^https?:\/\/\*\./i.test(normalized);
+};
+
+const getWildcardRule = (origin = "") => {
+  const normalized = normalizeOrigin(origin);
+
+  if (normalized.startsWith("*.")) {
+    return { protocol: null, domain: normalized.slice(2) };
+  }
+
+  const wildcardMatch = normalized.match(/^(https?):\/\/\*\.(.+)$/i);
+  if (wildcardMatch) {
+    return {
+      protocol: toLower(wildcardMatch[1]),
+      domain: toLower(wildcardMatch[2]),
+    };
+  }
+
+  return null;
+};
+
+const isWildcardMatch = (allowedOrigin, requestOrigin) => {
+  const wildcardRule = getWildcardRule(allowedOrigin);
+  if (!wildcardRule) {
+    return false;
+  }
+
+  try {
+    const requestUrl = new URL(normalizeOrigin(requestOrigin));
+    const requestProtocol = toLower(requestUrl.protocol).replace(":", "");
+    const requestHost = toLower(requestUrl.hostname);
+    const expectedSuffix = `.${wildcardRule.domain}`;
+
+    if (wildcardRule.protocol && requestProtocol !== wildcardRule.protocol) {
+      return false;
+    }
+
+    return requestHost.endsWith(expectedSuffix);
+  } catch {
+    return false;
+  }
+};
+
 const parseAllowedOrigins = (rawOrigins) => {
   return String(rawOrigins || "")
     .split(",")
-    .map((origin) => normalizeOrigin(origin))
+    .map((origin) => normalizeConfiguredOrigin(origin))
     .filter(Boolean);
 };
 
-const allowedOrigins = parseAllowedOrigins(process.env.CLIENT_URL || "http://localhost:5173");
+const allowedOrigins = parseAllowedOrigins(process.env.CLIENT_URL || DEFAULT_CLIENT_ORIGINS.join(","));
+
+if (process.env.NODE_ENV === "production" && !process.env.CLIENT_URL) {
+  console.warn("CLIENT_URL is not set. Falling back to default frontend origins.");
+}
 
 const isOriginAllowed = (origin) => {
   const normalizedOrigin = normalizeOrigin(origin);
@@ -44,23 +115,18 @@ const isOriginAllowed = (origin) => {
       return true;
     }
 
-    if (allowedOrigin.startsWith("*.")) {
-      try {
-        const { hostname } = new URL(normalizedOrigin);
-        return hostname.endsWith(allowedOrigin.slice(1));
-      } catch {
-        return false;
-      }
+    if (isWildcardMatch(allowedOrigin, normalizedOrigin)) {
+      return true;
     }
 
-    return allowedOrigin === normalizedOrigin;
+    return toLower(allowedOrigin) === toLower(normalizedOrigin);
   });
 };
 
 const cspConnectSources = Array.from(
   new Set([
     "'self'",
-    ...allowedOrigins.filter((origin) => origin !== "*" && !origin.startsWith("*.")),
+    ...allowedOrigins.filter((origin) => origin !== "*" && !isWildcardOriginPattern(origin)),
   ])
 );
 
