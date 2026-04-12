@@ -33,6 +33,19 @@ const DEFAULT_CLIENT_ORIGINS = [
 
 const normalizeOrigin = (origin = "") => String(origin).trim().replace(/\/+$/, "");
 const toLower = (value = "") => String(value).toLowerCase();
+const parseBoolean = (value, defaultValue = false) => {
+  if (value === undefined || value === null || value === "") {
+    return defaultValue;
+  }
+
+  const normalized = String(value).trim().toLowerCase();
+  return ["1", "true", "yes", "on"].includes(normalized);
+};
+
+const shouldTrustProxy = parseBoolean(process.env.TRUST_PROXY, process.env.NODE_ENV === "production");
+if (shouldTrustProxy) {
+  app.set("trust proxy", 1);
+}
 
 const normalizeConfiguredOrigin = (origin = "") => {
   const normalized = normalizeOrigin(origin);

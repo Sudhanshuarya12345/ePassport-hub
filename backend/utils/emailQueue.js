@@ -1,5 +1,6 @@
 import Queue from "bull";
 import nodemailer from "nodemailer";
+import dns from "node:dns";
 import dotenv from "dotenv";
 
 dotenv.config();
@@ -28,6 +29,13 @@ const parseNumber = (value, fallback) => {
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
+const smtpDnsResultOrder = env("SMTP_DNS_RESULT_ORDER", "ipv4first").toLowerCase();
+if (typeof dns.setDefaultResultOrder === "function") {
+  if (smtpDnsResultOrder === "ipv4first" || smtpDnsResultOrder === "verbatim") {
+    dns.setDefaultResultOrder(smtpDnsResultOrder);
+  }
+}
+
 // Setup Email Queue using Bull (Redis dependency simulated or connected)
 // REDIS_URL is optional. If absent, emails are sent directly via SMTP.
 const redisUrl = env("REDIS_URL");
@@ -36,6 +44,15 @@ const emailDeliveryMode = configuredDeliveryMode === "redis" ? "redis" : "direct
 const useRedisQueue = emailDeliveryMode === "redis" && Boolean(redisUrl);
 const emailQueue = useRedisQueue ? new Queue("email-notifications", redisUrl) : null;
 const smtpPort = parseNumber(env("SMTP_PORT", "587"), 587);
+const smtpService = env("SMTP_SERVICE");
+const smtpHostFallbackByService = {
+  gmail: "smtp.gmail.com",
+  outlook: "smtp.office365.com",
+  hotmail: "smtp.office365.com",
+  yahoo: "smtp.mail.yahoo.com",
+  icloud: "smtp.mail.me.com",
+};
+const resolvedSmtpHost = env("SMTP_HOST") || smtpHostFallbackByService[smtpService.toLowerCase()] || "";
 const smtpSecureEnv = process.env.SMTP_SECURE;
 let smtpSecure = smtpSecureEnv === undefined || smtpSecureEnv === null || String(smtpSecureEnv).trim() === ""
   ? smtpPort === 465
@@ -47,13 +64,13 @@ if (smtpPort === 465 && smtpSecure === false) {
 }
 
 const smtpConfig = {
-  host: env("SMTP_HOST"),
+  host: resolvedSmtpHost,
   port: smtpPort,
   secure: smtpSecure,
   user: env("SMTP_USER"),
   pass: env("SMTP_PASS"),
   from: env("SMTP_FROM") || env("SMTP_USER"),
-  service: env("SMTP_SERVICE"),
+  service: smtpService,
   family: parseNumber(env("SMTP_DNS_FAMILY", "4"), 4),
   connectionTimeout: parseNumber(env("SMTP_CONNECTION_TIMEOUT_MS", "5000"), 5000),
   greetingTimeout: parseNumber(env("SMTP_GREETING_TIMEOUT_MS", "5000"), 5000),
@@ -91,10 +108,10 @@ const buildTransportOptions = (config) => {
     options.family = config.family;
   }
 
-  if (config.service) {
-    options.service = config.service;
-  } else {
+  if (config.host) {
     options.host = config.host;
+  } else if (config.service) {
+    options.service = config.service;
   }
 
   return options;

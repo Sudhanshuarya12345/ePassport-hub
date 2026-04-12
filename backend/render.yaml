@@ -7,6 +7,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: TRUST_PROXY
+        value: "true"
       - key: PORT
         value: 5000
       - key: CLIENT_URL
@@ -35,6 +37,8 @@ services:
         sync: false
       - key: SMTP_DNS_FAMILY
         value: 4
+      - key: SMTP_DNS_RESULT_ORDER
+        value: ipv4first
       - key: SMTP_CONNECTION_TIMEOUT_MS
         value: 5000
       - key: SMTP_GREETING_TIMEOUT_MS
