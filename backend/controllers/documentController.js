@@ -16,6 +16,10 @@ export const uploadDocument = async (req, res, next) => {
       throw new ApiError("Application not found.", 404);
     }
 
+    if (application.status !== "Pending") {
+      throw new ApiError("Application has already been submitted and documents cannot be modified.", 403);
+    }
+
     const existingDoc = await Document.findOne({ applicationId, type });
     if (existingDoc) {
       throw new ApiError("A document of this type has already been uploaded for this application and cannot be replaced.", 403);
@@ -48,6 +52,12 @@ export const uploadDocument = async (req, res, next) => {
 export const getDocuments = async (req, res, next) => {
   try {
     const { applicationId } = req.params;
+
+    const application = await Application.findOne({ _id: applicationId, userId: req.user._id });
+    if (!application) {
+      throw new ApiError("Application not found.", 404);
+    }
+
     const docs = await Document.find({ applicationId }).sort({ uploadedAt: -1 });
 
     res.status(200).json({

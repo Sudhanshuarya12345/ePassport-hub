@@ -9,7 +9,23 @@ import { StaggerContainer, FadeIn } from "../components/ui/Motion";
 import GlassCard from "../components/ui/GlassCard";
 import Button from "../components/ui/Button";
 import { bookAppointmentApi, getSlotsApi } from "../services/appointmentService";
+import { getApplicationApi } from "../services/applicationService";
 import { Calendar, Clock, MapPin, AlertCircle, CheckCircle2, X } from "lucide-react";
+
+const APPOINTMENT_LEAD_DAYS = 7;
+
+const formatDateInput = (date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const getMinimumPreferredDate = () => {
+  const now = new Date();
+  const minDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + APPOINTMENT_LEAD_DAYS);
+  return formatDateInput(minDate);
+};
 
 const passportOffices = [
   "City Passport Seva Kendra",
@@ -29,16 +45,44 @@ function AppointmentPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
+  const minimumPreferredDate = getMinimumPreferredDate();
+
+  const isDateSelectable = (selectedDate) => {
+    return Boolean(selectedDate) && selectedDate >= minimumPreferredDate;
+  };
 
   useEffect(() => {
-    getSlotsApi().then((res) => setSlots(res.data.data || []));
-  }, []);
+    const loadPage = async () => {
+      try {
+        const { data } = await getApplicationApi(id);
+        const status = data?.data?.application?.status;
+
+        if (status !== "Pending") {
+          navigate(`/application/${id}/confirmation`, { replace: true });
+          return;
+        }
+
+        const slotsResponse = await getSlotsApi();
+        setSlots(slotsResponse.data.data || []);
+      } catch (e) {
+        setError(e?.response?.data?.message || "Could not load appointment page.");
+      }
+    };
+
+    loadPage();
+  }, [id, navigate]);
 
   const handleConfirmClick = () => {
     if (!date || !timeSlot) {
       setError("Please select both a preferred date and a time slot.");
       return;
     }
+
+    if (!isDateSelectable(date)) {
+      setError(`Preferred date must be at least ${APPOINTMENT_LEAD_DAYS} days from today.`);
+      return;
+    }
+
     setError("");
     setShowConfirmDialog(true);
   };
@@ -48,10 +92,15 @@ function AppointmentPage() {
       setLoading(true);
       setError("");
       setShowConfirmDialog(false);
+
+      if (!isDateSelectable(date)) {
+        throw new Error(`Preferred date must be at least ${APPOINTMENT_LEAD_DAYS} days from today.`);
+      }
+
       await bookAppointmentApi({ applicationId: id, date, timeSlot, center });
       navigate(`/application/${id}/confirmation`);
     } catch (e) {
-      setError(e?.response?.data?.message || "Could not confirm appointment.");
+      setError(e?.response?.data?.message || e?.message || "Could not confirm appointment.");
     } finally {
       setLoading(false);
     }
@@ -109,9 +158,10 @@ function AppointmentPage() {
               <input 
                 id="date" type="date" className="input pt-3.5 pb-3.5 text-text-primary" 
                 value={date} onChange={(e) => setDate(e.target.value)} 
-                min={new Date().toISOString().split('T')[0]}
+                min={minimumPreferredDate}
                 aria-label="Appointment date"
               />
+              <p className="mt-1.5 text-xs text-text-muted">Earliest allowed date: {minimumPreferredDate}</p>
             </div>
             <div>
               <label className="label mb-2 flex items-center gap-1.5" htmlFor="center">

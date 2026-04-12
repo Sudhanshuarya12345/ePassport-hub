@@ -22,7 +22,7 @@ const FloatingInput = forwardRef(function FloatingInput(
         autoComplete="off"
         aria-label={label}
         className={cn(
-          "peer input pt-5 pb-2",
+          "peer input pt-5 pb-2.5",
           error && "border-red-300 focus:border-red-400",
           className,
         )}
@@ -30,7 +30,7 @@ const FloatingInput = forwardRef(function FloatingInput(
       />
       <label
         htmlFor={id}
-        className="pointer-events-none absolute left-4 top-3 text-xs font-semibold uppercase tracking-wider text-text-secondary transition-all duration-200 peer-placeholder-shown:top-3.5 peer-placeholder-shown:text-sm peer-placeholder-shown:normal-case peer-placeholder-shown:tracking-normal peer-focus:top-1.5 peer-focus:text-[10px] peer-focus:uppercase peer-focus:tracking-wider peer-focus:text-primary-600"
+        className="pointer-events-none absolute left-4 top-1.5 translate-y-0 text-[10px] font-semibold uppercase tracking-wider text-text-secondary transition-all duration-200 peer-placeholder-shown:top-1/2 peer-placeholder-shown:-translate-y-1/2 peer-placeholder-shown:text-sm peer-placeholder-shown:font-medium peer-placeholder-shown:normal-case peer-placeholder-shown:tracking-normal peer-focus:top-1.5 peer-focus:translate-y-0 peer-focus:text-[10px] peer-focus:font-semibold peer-focus:uppercase peer-focus:tracking-wider peer-focus:text-primary-600"
       >
         {label}
         {required && <span className="text-red-400 ml-0.5">*</span>}

@@ -1,10 +1,11 @@
 import { useEffect, useState, useRef } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { StaggerContainer, FadeIn } from "../components/ui/Motion";
 import GlassCard from "../components/ui/GlassCard";
 import Button from "../components/ui/Button";
 import { getDocumentsApi, uploadDocumentApi } from "../services/documentService";
+import { getApplicationApi } from "../services/applicationService";
 import { 
   UploadCloud, 
   CheckCircle2, 
@@ -24,6 +25,7 @@ const docTypes = [
 
 function DocumentsPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [docs, setDocs] = useState([]);
   const [type, setType] = useState("photo");
   const [file, setFile] = useState(null);
@@ -47,8 +49,24 @@ function DocumentsPage() {
   };
 
   useEffect(() => {
-    loadDocs();
-  }, [id]);
+    const loadPage = async () => {
+      try {
+        const { data } = await getApplicationApi(id);
+        const status = data?.data?.application?.status;
+
+        if (status !== "Pending") {
+          navigate(`/application/${id}/confirmation`, { replace: true });
+          return;
+        }
+
+        await loadDocs();
+      } catch (e) {
+        setError(e?.response?.data?.message || "Unable to load documents.");
+      }
+    };
+
+    loadPage();
+  }, [id, navigate]);
 
   const handleFile = (selectedFile) => {
     if (!selectedFile) return;

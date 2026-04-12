@@ -312,13 +312,13 @@ function UserDashboard() {
                       {/* Status Timeline */}
                       <StatusTimeline status={app.status} />
                       <div className="flex flex-wrap items-center gap-2">
-                        <Link to={`/application/${app._id}/form`}>
+                        <Link to={app.status === "Pending" ? `/application/${app._id}/form` : `/application/${app._id}/confirmation`}>
                           <Button variant="secondary" className="gap-1.5 text-xs">
                             <ArrowRight size={14} />
                             {app.status === "Pending" ? "Resume" : "View"}
                           </Button>
                         </Link>
-                        {app.status !== "Pending" && (
+                        {app.status === "Pending" && (
                           <Link to={`/application/${app._id}/appointment`}>
                             <Button variant="ghost" className="gap-1.5 text-xs">
                               <Calendar size={14} />
