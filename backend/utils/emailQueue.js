@@ -51,6 +51,7 @@ const smtpConfig = {
   pass: env("SMTP_PASS"),
   from: env("SMTP_FROM") || env("SMTP_USER"),
   service: env("SMTP_SERVICE"),
+  family: parseNumber(env("SMTP_DNS_FAMILY"), undefined),
   connectionTimeout: parseNumber(env("SMTP_CONNECTION_TIMEOUT_MS", "15000"), 15000),
   greetingTimeout: parseNumber(env("SMTP_GREETING_TIMEOUT_MS", "15000"), 15000),
   socketTimeout: parseNumber(env("SMTP_SOCKET_TIMEOUT_MS", "25000"), 25000),
@@ -83,6 +84,10 @@ const buildTransportOptions = (config) => {
     socketTimeout: config.socketTimeout,
   };
 
+  if (config.family === 4 || config.family === 6) {
+    options.family = config.family;
+  }
+
   if (config.service) {
     options.service = config.service;
   } else {
@@ -97,6 +102,22 @@ const getFallbackConfigs = () => {
   const host = (smtpConfig.host || "").toLowerCase();
   const isGmail = smtpConfig.service.toLowerCase() === "gmail" || host.includes("gmail.com");
 
+  const addFallback = (config) => {
+    const signature = `${config.service || config.host}|${config.port}|${config.secure}|${config.family || 0}`;
+    const exists = fallbacks.some((item) => `${item.service || item.host}|${item.port}|${item.secure}|${item.family || 0}` === signature);
+    if (!exists) {
+      fallbacks.push(config);
+    }
+  };
+
+  // First fallback: force IPv4 in environments where IPv6 route is unavailable.
+  if (smtpConfig.family !== 4) {
+    addFallback({
+      ...smtpConfig,
+      family: 4,
+    });
+  }
+
   if (isGmail) {
     const variants = [
       { port: 587, secure: false },
@@ -108,10 +129,18 @@ const getFallbackConfigs = () => {
         continue;
       }
 
-      fallbacks.push({
+      addFallback({
         ...smtpConfig,
         ...variant,
       });
+
+      if (smtpConfig.family !== 4) {
+        addFallback({
+          ...smtpConfig,
+          ...variant,
+          family: 4,
+        });
+      }
     }
   }
 
@@ -126,12 +155,18 @@ const getSmtpTransporter = () => {
   return smtpTransporter;
 };
 
-const isTimeoutError = (error) => {
+const isRetryableNetworkError = (error) => {
   const message = (error?.message || "").toLowerCase();
+  const code = String(error?.code || "").toUpperCase();
   return (
     message.includes("timeout") ||
+    message.includes("unreach") ||
     error?.code === "ETIMEDOUT" ||
-    error?.code === "ESOCKET"
+    error?.code === "ESOCKET" ||
+    code === "ENETUNREACH" ||
+    code === "EHOSTUNREACH" ||
+    code === "ECONNRESET" ||
+    code === "ECONNREFUSED"
   );
 };
 
@@ -152,7 +187,7 @@ const sendEmailWithSmtp = async ({ to, subject, body }) => {
   try {
     await transporter.sendMail(sendPayload);
   } catch (primaryError) {
-    if (!isTimeoutError(primaryError)) {
+    if (!isRetryableNetworkError(primaryError)) {
       throw primaryError;
     }
 
@@ -164,7 +199,7 @@ const sendEmailWithSmtp = async ({ to, subject, body }) => {
         smtpTransporter = fallbackTransporter;
         return;
       } catch (fallbackError) {
-        if (!isTimeoutError(fallbackError)) {
+        if (!isRetryableNetworkError(fallbackError)) {
           throw fallbackError;
         }
       }
