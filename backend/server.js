@@ -101,10 +101,12 @@ const parseAllowedOrigins = (rawOrigins) => {
     .filter(Boolean);
 };
 
-const allowedOrigins = parseAllowedOrigins(process.env.CLIENT_URL || DEFAULT_CLIENT_ORIGINS.join(","));
+const defaultAllowedOrigins = parseAllowedOrigins(DEFAULT_CLIENT_ORIGINS.join(","));
+const configuredAllowedOrigins = parseAllowedOrigins(process.env.CLIENT_URL || "");
+const allowedOrigins = Array.from(new Set([...defaultAllowedOrigins, ...configuredAllowedOrigins]));
 
-if (process.env.NODE_ENV === "production" && !process.env.CLIENT_URL) {
-  console.warn("CLIENT_URL is not set. Falling back to default frontend origins.");
+if (process.env.NODE_ENV === "production" && configuredAllowedOrigins.length === 0) {
+  console.warn("CLIENT_URL is not set or empty. Using built-in frontend origin defaults.");
 }
 
 const isOriginAllowed = (origin) => {
