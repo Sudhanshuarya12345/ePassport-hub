@@ -1,7 +1,18 @@
 import axios from "axios";
 
+const getDefaultApiBaseUrl = () => {
+  if (typeof window !== "undefined") {
+    const host = String(window.location.hostname || "").toLowerCase();
+    if (host.endsWith("vercel.app")) {
+      return "https://epassport-hub.onrender.com/api";
+    }
+  }
+
+  return "http://localhost:5000/api";
+};
+
 const normalizeApiBaseUrl = (url) => {
-  const fallback = "http://localhost:5000/api";
+  const fallback = getDefaultApiBaseUrl();
   const normalized = String(url || fallback).trim().replace(/\/+$/, "");
 
   if (!normalized) {
@@ -12,6 +23,10 @@ const normalizeApiBaseUrl = (url) => {
 };
 
 const apiBaseUrl = normalizeApiBaseUrl(import.meta.env.VITE_API_URL);
+
+if (import.meta.env.PROD && !import.meta.env.VITE_API_URL) {
+  console.warn("VITE_API_URL is missing in production. Falling back to inferred API base URL:", apiBaseUrl);
+}
 
 const api = axios.create({
   baseURL: apiBaseUrl,
@@ -47,7 +62,11 @@ api.interceptors.response.use(
 
     // Network error (no response from server)
     if (!error.response) {
-      error.message = "Network error. Please check your connection and try again.";
+      if (error.code === "ECONNABORTED") {
+        error.message = "Server is taking too long to respond. Please wait a moment and try again.";
+      } else {
+        error.message = "Network error. Unable to reach server. Please check deployment URL and try again.";
+      }
     }
 
     return Promise.reject(error);
