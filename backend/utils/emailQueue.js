@@ -121,29 +121,33 @@ const getFallbackConfigs = () => {
     });
   }
 
-  if (isGmail) {
-    const variants = [
-      { port: 587, secure: false },
-      { port: 465, secure: true },
-    ];
+  const variants = isGmail
+    ? [
+        { port: 587, secure: false },
+        { port: 465, secure: true },
+      ]
+    : [
+        { port: 587, secure: false },
+        { port: 465, secure: true },
+        { port: 2525, secure: false },
+      ];
 
-    for (const variant of variants) {
-      if (variant.port === smtpConfig.port && variant.secure === smtpConfig.secure) {
-        continue;
-      }
+  for (const variant of variants) {
+    if (variant.port === smtpConfig.port && variant.secure === smtpConfig.secure) {
+      continue;
+    }
 
+    addFallback({
+      ...smtpConfig,
+      ...variant,
+    });
+
+    if (smtpConfig.family !== 4) {
       addFallback({
         ...smtpConfig,
         ...variant,
+        family: 4,
       });
-
-      if (smtpConfig.family !== 4) {
-        addFallback({
-          ...smtpConfig,
-          ...variant,
-          family: 4,
-        });
-      }
     }
   }
 
