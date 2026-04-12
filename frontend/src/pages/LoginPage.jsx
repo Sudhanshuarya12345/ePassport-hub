@@ -26,6 +26,35 @@ const getPasswordStrength = (pw) => {
   return { score: 5, label: "Very Strong", color: "bg-emerald-600" };
 };
 
+const isPasswordPolicyValid = (pw) => {
+  const value = String(pw || "");
+  return (
+    value.length >= 12 &&
+    /[A-Z]/.test(value) &&
+    /[a-z]/.test(value) &&
+    /[0-9]/.test(value) &&
+    /[^A-Za-z0-9]/.test(value)
+  );
+};
+
+const isAtLeast18 = (dobValue) => {
+  const value = String(dobValue || "").trim();
+  if (!value) return false;
+
+  const dob = new Date(value);
+  if (Number.isNaN(dob.getTime())) return false;
+
+  const today = new Date();
+  let age = today.getFullYear() - dob.getFullYear();
+  const monthDiff = today.getMonth() - dob.getMonth();
+
+  if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < dob.getDate())) {
+    age -= 1;
+  }
+
+  return age >= 18;
+};
+
 function LoginPage() {
   const { login, register, sendOtp, loading } = useAuth();
   const [mode, setMode] = useState("login"); // "login" | "register"
@@ -59,7 +88,54 @@ function LoginPage() {
   });
 
   const passwordValue = watch("password");
+  const confirmPasswordValue = watch("confirmPassword");
+  const officerIdValue = watch("officerId");
+  const nameValue = watch("name");
+  const emailValue = watch("email");
+  const phoneValue = watch("phone");
+  const cityValue = watch("city");
+  const dateOfBirthValue = watch("dateOfBirth");
   const strength = useMemo(() => getPasswordStrength(passwordValue), [passwordValue]);
+  const isPasswordValid = useMemo(() => isPasswordPolicyValid(passwordValue), [passwordValue]);
+  const isDob18Plus = useMemo(() => isAtLeast18(dateOfBirthValue), [dateOfBirthValue]);
+  const isPasswordMismatch =
+    mode === "register" &&
+    regStep === 1 &&
+    Boolean(confirmPasswordValue) &&
+    passwordValue !== confirmPasswordValue;
+
+  const isStepOneReadyForOtp = useMemo(() => {
+    if (mode !== "register" || regStep !== 1) return true;
+
+    const sharedFieldsValid = [
+      nameValue,
+      emailValue,
+      phoneValue,
+      cityValue,
+      dateOfBirthValue,
+      passwordValue,
+      confirmPasswordValue,
+    ].every((field) => String(field || "").trim() !== "");
+
+    const officerFieldValid = role === "officer" ? String(officerIdValue || "").trim() !== "" : true;
+
+    return sharedFieldsValid && officerFieldValid && isPasswordValid && !isPasswordMismatch && isDob18Plus;
+  }, [
+    mode,
+    regStep,
+    nameValue,
+    emailValue,
+    phoneValue,
+    cityValue,
+    dateOfBirthValue,
+    passwordValue,
+    confirmPasswordValue,
+    role,
+    officerIdValue,
+    isPasswordValid,
+    isPasswordMismatch,
+    isDob18Plus,
+  ]);
 
   const handleSendOtp = async () => {
     try {
@@ -70,13 +146,20 @@ function LoginPage() {
           setError("Passwords do not match.");
           return;
        }
-       if (strength.score < 4) {
-          // Based strictly on spec regex, it must have 12 chars + mixed content
+       if (!isPasswordValid) {
           setError("Password does not meet the minimum requirements.");
           return;
        }
+       if (!isAtLeast18(values.dateOfBirth)) {
+         setError("Must be 18 or older.");
+         return;
+       }
 
-       await sendOtp(values.email);
+       await sendOtp({
+         email: values.email,
+         role,
+         ...(role === "officer" ? { officerId: values.officerId } : {}),
+       });
        setRegStep(2);
     } catch (e) {
        setError(e?.response?.data?.message || "Failed to send OTP.");
@@ -105,8 +188,16 @@ function LoginPage() {
          } else if (regStep === 2) {
             const endpoint = `/auth/register/${role}`;
             const payload = {
-               ...values,
+            name: values.name,
+            email: values.email,
+            phone: values.phone,
+            city: values.city,
+            dateOfBirth: values.dateOfBirth,
+            password: values.password,
+            confirmPassword: values.confirmPassword,
+            otp: values.otp,
                role,
+            ...(role === "officer" ? { officerId: values.officerId } : {}),
             };
             await register(endpoint, payload);
             const next = location.state?.from || "/onboarding";
@@ -141,7 +232,7 @@ function LoginPage() {
              <div className="mb-6 flex gap-1 rounded-xl bg-surface-subtle p-1">
               {["user", "officer"].map((r) => (
                 <button
-                  key={r} type="button" onClick={() => { setRole(r); setRegStep(1); setError(""); }}
+                  key={r} type="button" onClick={() => { setRole(r); setRegStep(1); setError(""); if (r === "user") setValue("officerId", ""); }}
                   className={`relative flex-1 rounded-lg px-3 py-2 text-xs font-bold transition-all ${
                     role === r ? "text-primary-700" : "text-text-secondary"
                   }`}
@@ -153,6 +244,11 @@ function LoginPage() {
                 </button>
               ))}
             </div>
+            {role === "user" && (
+              <p className="mb-4 text-xs text-text-muted">
+                Super Admin accounts also sign in through User Portal.
+              </p>
+            )}
 
             <div className="mb-6 flex gap-3 border-b border-border pb-4">
                <button type="button" onClick={() => { setMode("login"); setRegStep(1); setError(""); }} className={`text-sm font-bold ${mode === "login" ? "text-text-primary" : "text-text-muted"}`}>Log in</button>
@@ -258,9 +354,27 @@ function LoginPage() {
                  </motion.div>
               )}
 
+                {mode === "register" && regStep === 1 && passwordValue && !isPasswordValid && (
+                  <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700">
+                    Password must be at least 12 characters and include uppercase, lowercase, number, and special character.
+                  </p>
+                )}
+
+                {mode === "register" && regStep === 1 && isPasswordMismatch && (
+                  <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700">
+                    Password and confirm password must match.
+                  </p>
+                )}
+
+                {mode === "register" && regStep === 1 && dateOfBirthValue && !isDob18Plus && (
+                  <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-700">
+                    Must be 18 or older.
+                  </p>
+                )}
+
               {error && <p className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-600">{error}</p>}
 
-              <Button type="submit" disabled={loading} className="w-full py-3">
+                <Button type="submit" disabled={loading || !isStepOneReadyForOtp} className="w-full py-3">
                 {loading ? "Processing..." : (mode === "login" ? "Login" : (regStep === 1 ? "Continue" : "Complete Registration"))}
               </Button>
             </form>

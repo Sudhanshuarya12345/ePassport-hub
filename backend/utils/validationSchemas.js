@@ -60,6 +60,8 @@ export const loginOfficerSchema = Joi.object({
 
 export const sendOtpSchema = Joi.object({
   email: Joi.string().email().required(),
+  role: Joi.string().valid('user', 'officer').default('user'),
+  officerId: Joi.string().when('role', { is: 'officer', then: Joi.required(), otherwise: Joi.forbidden() }),
 });
 
 export const saveStepSchema = Joi.object({
